@@ -86,6 +86,7 @@ from bot.handlers.message_handler import (
 )
 from bot.handlers.photo_handler import build_photo_handlers
 from bot.handlers.plan_handler import build_plan_handlers
+from bot.handlers.preference_handler import build_preference_handlers
 from bot.handlers.profile_handler import build_profile_handlers
 from bot.handlers.schedule_handler import build_schedule_handlers
 from bot.handlers.today_handler import build_today_handlers
@@ -121,6 +122,7 @@ BOT_COMMANDS = [
     BotCommand("food",               "Alias untuk /log"),
     BotCommand("schedule",           "Atur jadwal makan & reminder"),
     BotCommand("reminders",          "Lihat jadwal makanmu"),
+    BotCommand("preferensi",         "Lihat/hapus yang Ginchiee ingat"),
     BotCommand("help",               "Bantuan"),
 ]
 
@@ -283,6 +285,9 @@ def build_app() -> Application:
     app.add_handler(CallbackQueryHandler(handle_undone_callback, pattern=r"^undone:"))
 
     for handler in build_plan_handlers():
+        app.add_handler(handler)
+
+    for handler in build_preference_handlers():
         app.add_handler(handler)
 
     # Free-form text is handled by the intent router.
