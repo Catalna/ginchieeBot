@@ -1,0 +1,58 @@
+"""Unit tests for the multi-item plan flow (no LLM, no Telegram network)."""
+
+import unittest
+from pathlib import Path
+import sys
+
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(PROJECT_ROOT))
+
+from bot.handlers.plan_handler import (  # noqa: E402
+    build_plan_preview,
+    detail_needed,
+    plan_summary_text,
+)
+
+
+class PlanHelpersTests(unittest.TestCase):
+    def test_detail_needed_per_kind(self) -> None:
+        self.assertEqual(detail_needed({"kind": "meal"}), ["time"])
+        self.assertEqual(detail_needed({"kind": "activity"}), ["date", "time"])
+        self.assertEqual(detail_needed({"kind": "note"}), [])
+
+    def test_unknown_kind_treated_as_activity(self) -> None:
+        self.assertEqual(detail_needed({}), ["date", "time"])
+
+    def test_summary_lists_every_item(self) -> None:
+        plan = {
+            "plan_text": "Senin sarapan oat, Rabu lari 30 menit.",
+            "items": [
+                {"title": "jam makan", "kind": "meal", "date": "", "time": "07:00"},
+                {"title": "menu makan", "kind": "note", "date": "", "time": ""},
+                {"title": "jadwal lari", "kind": "activity", "date": "", "time": ""},
+            ],
+        }
+        text = plan_summary_text(plan)
+        for title in ("jam makan", "menu makan", "jadwal lari"):
+            self.assertIn(title, text)
+        self.assertIn("Senin sarapan", text)
+        self.assertNotIn("sudah dikirim", text.lower())
+        self.assertNotIn("sudah tersimpan", text.lower())
+
+    def test_preview_asks_for_confirmation(self) -> None:
+        preview = build_plan_preview({"plan_text": "Rencana singkat", "items": []})
+        self.assertIn("konfirmasi", preview.lower())
+        self.assertIn("Rencana singkat", preview)
+
+    def test_done_items_marked(self) -> None:
+        plan = {
+            "plan_text": "Rencana",
+            "items": [{"title": "lari", "kind": "activity", "date": "2026-12-08", "time": "07:00"}],
+        }
+        text = plan_summary_text(plan)
+        self.assertIn("2026-12-08", text)
+        self.assertIn("07:00", text)
+
+
+if __name__ == "__main__":
+    unittest.main()

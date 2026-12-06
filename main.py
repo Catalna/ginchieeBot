@@ -85,6 +85,7 @@ from bot.handlers.message_handler import (
     handle_undone_callback,
 )
 from bot.handlers.photo_handler import build_photo_handlers
+from bot.handlers.plan_handler import build_plan_handlers
 from bot.handlers.profile_handler import build_profile_handlers
 from bot.handlers.schedule_handler import build_schedule_handlers
 from bot.handlers.today_handler import build_today_handlers
@@ -280,6 +281,9 @@ def build_app() -> Application:
     app.add_handler(CallbackQueryHandler(handle_confirm_callback, pattern=r"^confirm:"))
     app.add_handler(CallbackQueryHandler(handle_done_callback, pattern=r"^done:"))
     app.add_handler(CallbackQueryHandler(handle_undone_callback, pattern=r"^undone:"))
+
+    for handler in build_plan_handlers():
+        app.add_handler(handler)
 
     # Free-form text is handled by the intent router.
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_message))

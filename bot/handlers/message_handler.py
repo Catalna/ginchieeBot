@@ -45,6 +45,8 @@ from services.intent_service import (
     ACTION_DELETE_FOOD,
     ACTION_LOG_FOOD,
     ACTION_MARK_DONE,
+    ACTION_PLAN_WEEK,
+    ACTION_SET_PREFERENCE,
     ACTION_UPDATE_ACTIVITY,
     ACTION_VIEW_AGENDA,
     Intent,
@@ -63,6 +65,8 @@ from services.nutrition_service import (
     replace_food_log,
 )
 from services.personality import strip_markdown_for_telegram
+from services.preference_service import get_preferences, set_preference
+from bot.handlers.plan_handler import KEY_PLAN, handle_plan_answer, start_plan
 from services.user_service import (
     get_diet_profile,
     get_meal_schedules,
@@ -150,6 +154,16 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
     except Exception as exc:
         logger.debug("Failed to send typing action: %s", exc)
 
+    # A plan in progress owns the next text answer. It is checked BEFORE the
+    # older single-activity draft so slot filling cannot leak between flows.
+    if KEY_PLAN in context.user_data:
+        if text.strip().lower() in ("batal", "cancel", "ga jadi", "gak jadi"):
+            context.user_data.pop(KEY_PLAN, None)
+            await update.message.reply_text("oke, rencananya aku batalkan ya")
+            return
+        if await handle_plan_answer(update, context, user_id, text):
+            return
+
     draft = context.user_data.get(KEY_DRAFT)
 
     # An abandoned draft must not outlive the conversation that created it.
@@ -167,6 +181,7 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
         recent_activities=await get_all_user_activities(user_id, limit=10),
         recent_food=await get_recent_food_logs(user_id, limit=6),
         pending_note=pending_note,
+        preferences=await get_preferences(user_id),
     )
 
     # A pending activity draft absorbs follow-up slot-filling messages.
@@ -220,6 +235,22 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
 
     if intent.action == ACTION_CHAT:
         await _handle_chat(update, context, user_id, text, ai_service)
+        return
+
+    if intent.action == ACTION_PLAN_WEEK:
+        await start_plan(update, context, user_id, intent, ai_service)
+        return
+
+    if intent.action == ACTION_SET_PREFERENCE:
+        key = await set_preference(
+            user_id,
+            str(intent.slots.get("key") or ""),
+            str(intent.slots.get("value") or ""),
+        )
+        if key:
+            await update.message.reply_text("oke, aku ingat ya ✨")
+        else:
+            await update.message.reply_text("hmm, preferensinya belum aku tangkep. coba sebutkan lagi ya")
         return
 
     # ── Actions that write data ──────────────────────────────────────────────
@@ -389,6 +420,7 @@ async def _build_chat_context(user_id: int) -> dict:
         "upcoming_activities": await get_upcoming_activities(user_id, days=7),
         "nutrition_history": await get_nutrition_history(user_id, days=7),
         "adaptive_target": None,
+        "preferences": await get_preferences(user_id),
     }
 
 

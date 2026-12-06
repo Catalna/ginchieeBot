@@ -477,6 +477,13 @@ def _build_context_block(context: dict) -> str:
                 f"(tren {days} hari terakhir: {trend})"
             )
 
+    if preferences := context.get("preferences"):
+        from services.preference_service import format_preferences_block
+
+        pref_block = format_preferences_block(preferences)
+        if pref_block:
+            parts.append(pref_block)
+
     if history := context.get("nutrition_history"):
         hist_lines = [
             f"{h['date']}: {h['calories']} kcal "
