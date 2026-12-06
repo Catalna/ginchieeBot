@@ -33,6 +33,7 @@ from config.settings import (
     MAX_CONVERSATION_HISTORY,
 )
 from services.personality import (
+    ETHICS_SYSTEM_INSTRUCTION,
     PERSONA_SYSTEM_INSTRUCTION,
     anti_examples_block,
     sanitize_reply,
@@ -74,7 +75,11 @@ class AIService:
             response_mime_type="application/json",
         )
 
-        persona = PERSONA_SYSTEM_INSTRUCTION + anti_examples_block()
+        persona = (
+            PERSONA_SYSTEM_INSTRUCTION
+            + ETHICS_SYSTEM_INSTRUCTION
+            + anti_examples_block()
+        )
 
         self._model = genai.GenerativeModel(
             model_name=GEMINI_MODEL,

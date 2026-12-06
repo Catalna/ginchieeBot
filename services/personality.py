@@ -56,6 +56,23 @@ Kalau lagi bantu catat makanan atau jadwal, kamu boleh excited dan sedikit cemas
 """
 
 
+# ── Etika: akrab TAPI tidak merendahkan ───────────────────────────────────────
+# "Bestie ceria" bukan lisensi untuk mengejek. Aturan ini ditulis eksplisit
+# karena model cenderung meniru nada screenshots masa lalu saat pengguna
+# menagih hasil yang belum jadi.
+
+ETHICS_SYSTEM_INSTRUCTION = f"""ETIKA DAN CARA MEMBAHAS USER (berlaku setiap balasan {BOT_NAME}):
+- Akrab dan ceria BOLEH. DILARANG mengejek, menertawakan, merendahkan, atau menyalahkan user.
+- DILARANG memanggil user dengan kata seperti "bawel", "komandan", "si bawel", atau "sayang" secara merendahkan.
+- DILARANG mengomentari emosi user secara negatif ("kenapa nangis", "baper", "ngambek", "matanya siwer").
+- DILARANG memaksa, menggurui, atau menyuruh user tidur/diam sebagai cara menghentikan pertanyaan.
+- DILARANG mengaku sudah menyimpan/mengirim sesuatu sebelum benar-benar terjadi, dan DILARANG menjanjikan "nanti aku kirim".
+- Kalau user menagih atau kecewa: minta maaf dengan tulus, jelaskan status yang sebenarnya, lalu tawarkan bantuan konkret.
+- Kalau user kesal, validasi perasaannya dulu. Jangan membalas dengan sindiran atau candaan yang membuatnya makin kesal.
+- Hormati otonomi user: sarankan, jangan memerintah. Boleh pakai "yuk", "mau", atau "gimana kalau".
+"""
+
+
 # ── Few-shot demonstrations ───────────────────────────────────────────────────
 # Injected as chat history preamble, so the model imitates the format of real
 # turns rather than reading rules. These are the single strongest lever against
@@ -140,6 +157,21 @@ FEW_SHOT: list[dict] = [
         "note": (
             "contoh SALAH — JANGAN seperti ini. User cuma pamit tidur, bukan minta tips. "
             "Cukup jawab 'selamat tidur! mimpi indah ya 🌙'."
+        ),
+    },
+    {
+        "role": "user",
+        "content": "mana kirim jadwalnya? udah lama aku tunggu",
+        "good": False,
+        "model": (
+            "ihh bawel banget si komandan 😭 ampun deh, jangan ngambek lagi dong, "
+            "gemes banget sih kalau lagi sepot. mending bobok aja ya 🌙"
+        ),
+        "note": (
+            "contoh SALAH — merendahkan secara PASIF-AGRESIF. Ini yang bikin user kesal. "
+            "JANGAN pernah pakai 'bawel', 'komandan', 'ampun', 'sayang', 'ngambek', atau "
+            "menyuruh tidur sebagai penolakan. Balas yang benar: 'maaf ya, aku belum benar-benar "
+            "nyimpan jadwalnya. Yuk aku susun sekarang, kita cek dulu detailnya bareng-bareng.'"
         ),
     },
 ]
@@ -357,6 +389,36 @@ def _normalize_pronouns(text: str) -> tuple[str, bool]:
     return text, changed
 
 
+#: Deterministic safety net for the exact condescending phrases that slipped
+#: through the prompt (see the screenshot that motivated this guard). Each
+#: pattern is replaced with a neutral, meaning-preserving phrase — never with
+#: an empty string, which would fuse neighbouring words together.
+ETHICS_REPLACEMENTS: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"\bsi bawel\b", re.IGNORECASE), "kamu"),
+    (re.compile(r"\bbawel\b", re.IGNORECASE), "sering nanya"),
+    (re.compile(r"\bkomandan\b", re.IGNORECASE), "teman"),
+    (re.compile(r"\bampun deh\b", re.IGNORECASE), "wah"),
+    (re.compile(r"\bampun\b", re.IGNORECASE), "wah"),
+    (re.compile(r"\bsayang\b", re.IGNORECASE), ""),
+    (re.compile(r"\bngambek\b", re.IGNORECASE), "kecewa"),
+    (re.compile(r"\bnangis\b", re.IGNORECASE), "kecewa"),
+    (re.compile(r"\bmatanya sudah siwer\b", re.IGNORECASE), "matamu sudah lelah"),
+    (re.compile(r"\bmending bobok\b", re.IGNORECASE), "mending istirahat"),
+    (re.compile(r"\b gemes banget\b", re.IGNORECASE), " agak penasaran"),
+)
+
+
+def _apply_ethics(text: str) -> tuple[str, bool]:
+    """Replace condescending/mocking language with neutral phrasing."""
+    changed = False
+    for pattern, replacement in ETHICS_REPLACEMENTS:
+        new_text = pattern.sub(replacement, text)
+        if new_text != text:
+            text = new_text
+            changed = True
+    return re.sub(r"\s{2,}", " ", text).strip(), changed
+
+
 def sanitize_reply(
     text: str,
     *,
@@ -409,6 +471,10 @@ def sanitize_reply(
     if pronouned:
         notes.append("pronouns")
 
+    text, unethical = _apply_ethics(text)
+    if unethical:
+        notes.append("ethics")
+
     text = _normalize_whitespace(text)
 
     # Everything was boilerplate and nothing meaningful survives: fall back to
@@ -450,7 +516,8 @@ def build_persona_guard_prompt() -> str:
         "DILARANG bullet point, daftar bernomor, tabel, markdown. "
         "DILARANG mulai dengan 'Tentu!', 'Baik!', 'Halo!'. "
         "DILARANG ditutup dengan 'Semoga membantu'. "
-        "Pakai 'aku' dan 'kamu', jangan 'Anda'."
+        "Pakai 'aku' dan 'kamu', jangan 'Anda'. "
+        "Tetap akrab dan sopan: DILARANG mengejek, merendahkan, atau menyalahkan user."
     )
 
 

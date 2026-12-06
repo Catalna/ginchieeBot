@@ -119,6 +119,38 @@ class SanitizerTests(unittest.TestCase):
         self.assertTrue(out.strip())
 
 
+class EthicsTests(unittest.TestCase):
+    """Ginchiee boleh ceria, tetapi tidak boleh merendahkan pengguna."""
+
+    def test_mocking_words_are_replaced(self) -> None:
+        from services.personality import sanitize_reply
+
+        rude = "ihh bawel banget komandan, ampun deh si sayang, jangan ngambek ya"
+        out = sanitize_reply(rude).lower()
+        for word in ("bawel", "komandan", "ampun", "sayang", "ngambek"):
+            self.assertNotIn(word, out, word)
+
+    def test_ethics_instruction_is_explicit(self) -> None:
+        from services.personality import ETHICS_SYSTEM_INSTRUCTION
+
+        lowered = ETHICS_SYSTEM_INSTRUCTION.lower()
+        self.assertIn("dilarang", lowered)
+        self.assertIn("mengejek", lowered)
+        self.assertIn("menyalahkan", lowered)
+
+    def test_anti_examples_include_rude_reply(self) -> None:
+        from services.personality import anti_examples_block
+
+        block = anti_examples_block().lower()
+        self.assertIn("bawel", block)
+        self.assertIn("merendahkan", block)
+
+    def test_persona_guard_prompt_carries_ethics(self) -> None:
+        from services.personality import build_persona_guard_prompt
+
+        self.assertIn("sopan", build_persona_guard_prompt().lower())
+
+
 class MarkdownEscapeTests(unittest.TestCase):
     def test_escapes_instead_of_deleting(self) -> None:
         # Deleting the '_' would corrupt the food name; escaping keeps it intact
