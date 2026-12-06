@@ -22,11 +22,57 @@ from services.intent_service import (  # noqa: E402
     ACTION_DELETE_FOOD,
     ACTION_LOG_FOOD,
     ACTION_MARK_DONE,
+    ACTION_PLAN_WEEK,
+    ACTION_SET_PREFERENCE,
     Intent,
+    build_route_prompt,
     compute_missing,
     describe_intent,
     parse_intent,
 )
+
+
+class NewIntentTests(unittest.TestCase):
+    def test_plan_week_items_are_normalised(self) -> None:
+        intent = parse_intent({
+            "action": "PLAN_WEEK",
+            "slots": {
+                "plan_text": "senin sarapan燕麦, rabu lari 30 menit",
+                "items": [
+                    {"title": "jam makan", "kind": "meal", "time": "07:00"},
+                    {"title": "jadwal lari", "kind": "activity", "date": "", "time": ""},
+                    "not-a-dict",
+                ],
+            },
+        })
+        self.assertEqual(intent.action, ACTION_PLAN_WEEK)
+        self.assertEqual(len(intent.slots["items"]), 2)
+        self.assertEqual(intent.slots["items"][0]["kind"], "meal")
+        self.assertEqual(intent.slots["items"][1]["title"], "jadwal lari")
+
+    def test_plan_week_without_items_demoted_to_chat(self) -> None:
+        intent = parse_intent({"action": "PLAN_WEEK", "slots": {"items": []}})
+        self.assertEqual(intent.action, ACTION_CHAT)
+
+    def test_set_preference(self) -> None:
+        intent = parse_intent({
+            "action": "SET_PREFERENCE",
+            "slots": {"key": "Nama Panggilan", "value": "Incess"},
+        })
+        self.assertEqual(intent.action, ACTION_SET_PREFERENCE)
+        self.assertEqual(intent.slots["key"], "nama_panggilan")
+        self.assertEqual(intent.slots["value"], "Incess")
+
+    def test_set_preference_without_value_demoted_to_chat(self) -> None:
+        intent = parse_intent({
+            "action": "SET_PREFERENCE", "slots": {"key": "nama_panggilan", "value": ""},
+        })
+        self.assertEqual(intent.action, ACTION_CHAT)
+
+    def test_route_prompt_teaches_new_actions(self) -> None:
+        prompt = build_route_prompt("jadwal seminggu", None, [], [], "")
+        self.assertIn("PLAN_WEEK", prompt)
+        self.assertIn("SET_PREFERENCE", prompt)
 
 
 class ParseIntentTests(unittest.TestCase):

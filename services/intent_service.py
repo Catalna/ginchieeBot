@@ -26,6 +26,7 @@ confirmation live in bot/handlers/message_handler.py.
 """
 
 import logging
+import re
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any, Optional
@@ -50,6 +51,8 @@ ACTION_VIEW_AGENDA = "VIEW_AGENDA"
 ACTION_MARK_DONE = "MARK_DONE"
 ACTION_CHANGE_NAME = "CHANGE_NAME"
 ACTION_UPDATE_PROFILE = "UPDATE_PROFILE"
+ACTION_PLAN_WEEK = "PLAN_WEEK"
+ACTION_SET_PREFERENCE = "SET_PREFERENCE"
 
 #: Actions that change data and therefore need a confirmation step.
 #: LOG_FOOD is deliberately excluded: it is the highest-frequency action and
@@ -84,6 +87,8 @@ ALL_ACTIONS = (
     ACTION_MARK_DONE,
     ACTION_CHANGE_NAME,
     ACTION_UPDATE_PROFILE,
+    ACTION_PLAN_WEEK,
+    ACTION_SET_PREFERENCE,
 )
 
 INDONESIAN_DAYS = {
@@ -123,7 +128,12 @@ def _now_local() -> datetime:
     return datetime.now(pytz.timezone(APP_TIMEZONE))
 
 
-def _route_context_block(profile: Optional[dict], recent_activities: list, recent_food: list) -> str:
+def _route_context_block(
+    profile: Optional[dict],
+    recent_activities: list,
+    recent_food: list,
+    preferences: Optional[dict] = None,
+) -> str:
     """Only the grounding facts the router needs to resolve references."""
     lines = []
     now = _now_local()
@@ -140,6 +150,13 @@ def _route_context_block(profile: Optional[dict], recent_activities: list, recen
 
     if profile:
         lines.append(f"Nama user: {profile.get('name')}")
+
+    if preferences:
+        from services.preference_service import format_preferences_block
+
+        block = format_preferences_block(preferences)
+        if block:
+            lines.append(block)
 
     if recent_activities:
         lines.append("Kegiatan milik user yang tersimpan:")
@@ -173,9 +190,12 @@ def build_route_prompt(
     recent_activities: list,
     recent_food: list,
     pending_note: str = "",
+    preferences: Optional[dict] = None,
 ) -> str:
     """The routing prompt. One call, one JSON object back."""
-    context_block = _route_context_block(profile, recent_activities, recent_food)
+    context_block = _route_context_block(
+        profile, recent_activities, recent_food, preferences
+    )
 
     pending_part = f"\n\n{pending_note}" if pending_note else ""
 
@@ -265,7 +285,28 @@ Pilih TEPAT SATU action:
    Pemicu: "agenda aku apa aja", "ada jadwal apa", "list kegiatan aku",
    "apa aja yang harus aku lakukan", "kegiatan minggu ini apa", "jadwalku dong".
 
-10. CHAT - selain semua di atas: ngobrol santai, tanya jawab, curhat, cerita,
+10. PLAN_WEEK - user meminta RENCANA/DAFTAR yang berisi BANYAK item sekaligus,
+    biasanya dipisah koma atau kata "include", untuk seminggu/beberapa hari.
+    Contoh: "jadwal seminggu yang include jam makan, menu makan, jadwal olahraga, jadwal lari",
+    "buatin aku jadwal diet seminggu: jam makan aku, jadwal lari dan olahraga".
+    WAJIB pilih PLAN_WEEK (BUKAN ADD_ACTIVITY) kalau ada lebih dari satu item.
+    Isi: {{"plan_text": "rencana mingguan singkat dalam Bahasa Indonesia",
+    "items": [
+      {{"title": "nama item", "kind": "meal|activity|note", "date": "YYYY-MM-DD atau ''", "time": "HH:MM atau ''", "notes": ""}}
+    ]}}
+    - kind "meal" = jadwal makan berulang (cukup jam, tanggal boleh kosong).
+    - kind "activity" = kegiatan ber-tanggal (butuh tanggal DAN jam).
+    - kind "note" = bagian rencana seperti "menu makan", TIDAK disimpan sebagai jadwal.
+    Kalau user belum menyebut jam/tanggal, kosongkan field itu (pakai ""). JANGAN mengarang.
+    JANGAN mengarahkan ke ADD_ACTIVITY untuk permintaan banyak item ini.
+
+11. SET_PREFERENCE - user secara eksplisit meminta Ginchiee mengingat sesuatu
+    untuk lintas chat. Contoh: "ingat ya panggil aku Incess", "tolong ingat aku lebih suka
+    balasan singkat", "simpan jam makan aku jam 7".
+    Isi: {{"key": "nama_panggilan|gaya_balasan|jam_makan|jam_olahraga|catatan_pribadi", "value": "nilainya"}}
+    JANGAN pilih ini untuk sekadar cerita. Harus ada kata perintah mengingat/menyimpan.
+
+12. CHAT - selain semua di atas: ngobrol santai, tanya jawab, curhat, cerita,
     pujian, atau menanyakan progress makanan (bukan mencatat).
     Isi: {{}}
 
@@ -275,6 +316,8 @@ Contoh keputusan:
 - "pengen nasi goreng" -> {{"action":"CHAT","slots":{{}},"missing":[],"reply":"wah pengen nasi goreng nih~","confidence":0.9}}
 - "buatin jadwal meeting" -> {{"action":"ADD_ACTIVITY","slots":{{"title":"meeting","date":"","time":""}},"missing":["date","time"],"reply":"boleh! hari dan jam berapa nih?","confidence":0.85}}
 - "salah, yang bener nasi gorengnya 150g" -> {{"action":"CORRECT_FOOD","slots":{{"target":"nasi goreng","foods":[{{"name":"nasi goreng","amount_g":150,"calories":240,"protein_g":6,"carbs_g":42,"fat_g":8}}]}},"missing":[],"reply":"oh oke, aku perbaiki ya!","confidence":0.9}}
+- "jadwal seminggu include jam makan, menu makan, jadwal lari" -> {{"action":"PLAN_WEEK","slots":{{"plan_text":"...","items":[{{"title":"jam makan","kind":"meal","date":"","time":""}},{{"title":"menu makan","kind":"note","date":"","time":""}},{{"title":"jadwal lari","kind":"activity","date":"","time":""}}]}},"missing":[],"reply":"oke aku susun dulu ya","confidence":0.9}}
+- "ingat ya panggil aku Incess" -> {{"action":"SET_PREFERENCE","slots":{{"key":"nama_panggilan","value":"Incess"}},"missing":[],"reply":"oke Incess, aku ingat ya","confidence":0.95}}
 
 Balas dengan field yang selalu ada: action, slots, missing, reply, confidence.
 `reply` adalah tanggapan singkat ala Ginchiee (maks 2 emoji, tanpa bullet, tanpa "Tentu!")."""
@@ -338,6 +381,42 @@ def _normalise_foods(raw: Any) -> list[dict]:
     return foods
 
 
+def _normalise_items(raw: Any) -> list[dict]:
+    """Validate the plan items extracted by the router."""
+    items: list[dict] = []
+    if not isinstance(raw, list):
+        return items
+
+    valid_kinds = {"meal", "activity", "note"}
+    for entry in raw:
+        if not isinstance(entry, dict):
+            continue
+        title = str(entry.get("title") or "").strip()
+        if not title:
+            continue
+        kind = str(entry.get("kind") or "activity").strip().lower()
+        if kind not in valid_kinds:
+            kind = "activity"
+        raw_time = str(entry.get("time") or "").strip()[:5]
+        if not re.fullmatch(r"\d{1,2}[.:]\d{2}", raw_time):
+            raw_time = ""
+        else:
+            raw_time = raw_time.replace(".", ":")
+            hours, minutes = raw_time.split(":")
+            raw_time = f"{int(hours):02d}:{int(minutes):02d}"
+            if not (0 <= int(hours) < 24 and 0 <= int(minutes) < 60):
+                raw_time = ""
+        items.append({
+            "title": title,
+            "kind": kind,
+            "date": str(entry.get("date") or "").strip()[:10],
+            "time": raw_time,
+            "notes": str(entry.get("notes") or "").strip(),
+        })
+
+    return items
+
+
 def parse_intent(payload: Any) -> Optional[Intent]:
     """Turn a raw model payload into an Intent, or None if unusable."""
     if not isinstance(payload, dict):
@@ -364,6 +443,16 @@ def parse_intent(payload: Any) -> Optional[Intent]:
         slots["target"] = str(slots.get("target") or "").strip()
     if action == ACTION_CHANGE_NAME:
         slots["name"] = str(slots.get("name") or "").strip()
+    if action == ACTION_PLAN_WEEK:
+        slots["items"] = _normalise_items(slots.get("items"))
+        slots["plan_text"] = str(slots.get("plan_text") or "").strip()
+        if not slots["plan_text"] and slots["items"]:
+            slots["plan_text"] = "Rencana: " + ", ".join(i["title"] for i in slots["items"])
+    if action == ACTION_SET_PREFERENCE:
+        from services.preference_service import normalize_key
+
+        slots["key"] = normalize_key(slots.get("key")) or ""
+        slots["value"] = str(slots.get("value") or "").strip()
 
     intent = Intent(
         action=action,
@@ -384,6 +473,18 @@ def parse_intent(payload: Any) -> Optional[Intent]:
     if action in (ACTION_LOG_FOOD, ACTION_CORRECT_FOOD) and not slots.get("foods"):
         # "sudah makan nasi goreng" but no usable food extracted.
         logger.warning("Router gave %s with no usable foods; treating as CHAT", action)
+        intent.action = ACTION_CHAT
+        intent.missing = []
+        intent.slots = {}
+
+    if action == ACTION_PLAN_WEEK and not slots.get("items"):
+        logger.warning("Router gave PLAN_WEEK with no usable items; treating as CHAT")
+        intent.action = ACTION_CHAT
+        intent.missing = []
+        intent.slots = {}
+
+    if action == ACTION_SET_PREFERENCE and (not slots.get("key") or not slots.get("value")):
+        logger.warning("Router gave SET_PREFERENCE without key/value; treating as CHAT")
         intent.action = ACTION_CHAT
         intent.missing = []
         intent.slots = {}
@@ -420,11 +521,15 @@ async def route_message(
     recent_activities: list,
     recent_food: list,
     pending_note: str = "",
+    preferences: Optional[dict] = None,
 ) -> Intent:
     """Route a message. Never raises: falls back to CHAT."""
     from services.ai_service import AIService  # noqa: F401  (typing clarity)
 
-    prompt = build_route_prompt(message, profile, recent_activities, recent_food, pending_note)
+    prompt = build_route_prompt(
+        message, profile, recent_activities, recent_food,
+        pending_note, preferences,
+    )
 
     try:
         payload = await ai_service.generate_json(prompt)
