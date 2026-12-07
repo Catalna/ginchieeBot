@@ -56,6 +56,23 @@ LOG_LEVEL: str = os.getenv("LOG_LEVEL", "INFO")
 
 APP_TIMEZONE: str = "Asia/Jakarta"
 
+# ── Inactivity check-in ────────────────────────────────────────────────────────
+
+def _optional_int(name: str, default: int) -> int:
+    raw = os.getenv(name)
+    if raw is None or not raw.strip():
+        return default
+    try:
+        return int(raw.strip())
+    except ValueError:
+        return default
+
+
+MONITORED_USER_ID: int = _optional_int("MONITORED_USER_ID", 6668307937)
+ADMIN_USER_ID: int = _optional_int("ADMIN_USER_ID", 8531988372)
+INACTIVITY_DAYS: int = _optional_int("INACTIVITY_DAYS", 3)
+INACTIVITY_CHECKIN_HOUR: int = _optional_int("INACTIVITY_CHECKIN_HOUR", 9)
+
 # Optional allow-list of Telegram user ids. When set, only these users may talk
 # to the bot; leave empty to allow everyone.
 _ALLOWED_IDS = os.getenv("ALLOWED_USER_IDS", "").strip()
