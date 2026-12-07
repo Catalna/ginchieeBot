@@ -65,6 +65,7 @@ from services.nutrition_service import (
     replace_food_log,
     user_today,
 )
+from services.date_range import detect_repeat
 from services.personality import strip_markdown_for_telegram
 from services.preference_service import get_preferences, set_preference
 from bot.handlers.plan_handler import KEY_PLAN, handle_plan_answer, start_plan
@@ -239,8 +240,33 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
         await _handle_chat(update, context, user_id, text, ai_service)
         return
 
+    repeat = intent.slots.get("repeat") or detect_repeat(text)
+
     if intent.action == ACTION_PLAN_WEEK:
-        await start_plan(update, context, user_id, intent, ai_service)
+        await start_plan(update, context, user_id, intent, ai_service, repeat)
+        return
+
+    if intent.action == ACTION_ADD_ACTIVITY and repeat:
+        # "lari selama seminggu mulai besok" is one item repeated daily, not a
+        # single event. Route it through the same confirm-before-save plan flow.
+        from services.intent_service import ACTION_PLAN_WEEK
+
+        title = str(intent.slots.get("title") or "").strip() or text.strip()[:120]
+        ranged_intent = Intent(
+            action=ACTION_PLAN_WEEK,
+            slots={
+                "plan_text": f"{title} — setiap hari selama {repeat['days']} hari",
+                "items": [{
+                    "title": title,
+                    "kind": "activity",
+                    "date": str(intent.slots.get("date") or ""),
+                    "time": str(intent.slots.get("time") or ""),
+                    "notes": str(intent.slots.get("description") or ""),
+                }],
+                "repeat": repeat,
+            },
+        )
+        await start_plan(update, context, user_id, ranged_intent, ai_service, repeat)
         return
 
     if intent.action == ACTION_SET_PREFERENCE:

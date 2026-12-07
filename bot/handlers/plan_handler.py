@@ -25,18 +25,26 @@ logger = logging.getLogger(__name__)
 KEY_PLAN = "ginchiee_plan"
 PLAN_TTL_SECONDS = 15 * 60
 
-SLOT_LABELS = {"date": "tanggal", "time": "jam"}
+SLOT_LABELS = {"date": "tanggal", "time": "jam", "title": "judulnya"}
 KIND_LABELS = {"meal": "jadwal makan", "activity": "kegiatan", "note": "catatan rencana"}
 
 
-def detail_needed(item: dict) -> list[str]:
+def detail_needed(item: dict, repeated: bool = False) -> list[str]:
     """Which slots must be collected before this item can be saved."""
     kind = str((item or {}).get("kind") or "activity").lower()
-    if kind == "meal":
-        return ["time"]
     if kind == "note":
         return []
-    return ["date", "time"]
+    needed: list[str] = []
+    if not str((item or {}).get("title") or "").strip():
+        needed.append("title")
+    if repeated:
+        # One time is asked once; dates are generated for the whole range.
+        needed.append("time")
+    elif kind == "meal":
+        needed.append("time")
+    else:
+        needed.extend(["date", "time"])
+    return needed
 
 
 def _slot_value(item: dict, slot: str):
@@ -75,6 +83,23 @@ def build_plan_preview(plan: dict) -> str:
     )
 
 
+def build_repeat_preview(items: list[dict], dates: list[str]) -> str:
+    """Show every generated day so nothing is saved behind the user's back."""
+    from services.date_range import format_repeat_preview
+
+    lines = [f"📅 *dibuat {len(dates)} hari berturut-turut:*"]
+    for item in items:
+        if str(item.get("kind") or "activity").lower() == "note":
+            continue
+        lines.append(
+            "• "
+            + format_repeat_preview(
+                f"{item.get('title', '')} ({item.get('time', '')})", dates
+            )
+        )
+    return "\n".join(lines)
+
+
 def build_plan_keyboard(token: str) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup([[
         InlineKeyboardButton("✅ iya, simpan jadwalnya", callback_data=f"plan:{token}:yes"),
@@ -84,23 +109,55 @@ def build_plan_keyboard(token: str) -> InlineKeyboardMarkup:
 
 # ── Flow ───────────────────────────────────────────────────────────────────────
 
-async def start_plan(update, context, user_id: int, intent, ai_service=None) -> None:
-    """Stage a new plan and ask for the first missing detail."""
+async def start_plan(
+    update, context, user_id: int, intent, ai_service=None, repeat: dict | None = None
+) -> None:
+    """Stage a new plan and ask for the first missing detail.
+
+    `repeat` means the item(s) should be produced every day for a range, e.g.
+    "selama seminggu besok". The anchor date is resolved from the user's own
+    "today", never from the machine clock.
+    """
     items = list(intent.slots.get("items") or [])
+    repeat = repeat or intent.slots.get("repeat") or None
+    start_date = ""
+    if repeat:
+        from services.date_range import detect_repeat
+
+        spec = detect_repeat(str(repeat.get("start_text") or "besok")) or {
+            "days": int(repeat.get("days") or 7), "start_text": "besok"
+        }
+        today = await _today_for(user_id)
+        from bot.handlers.message_handler import _extract_date
+
+        start_date = _extract_date(str(repeat.get("start_text") or "besok"), today)
+        if not start_date:
+            start_date = _extract_date("besok", today)
+        if not spec.get("days"):
+            spec["days"] = 7
+        repeat = {**repeat, "days": int(spec["days"]), "start_date": start_date}
+
     plan = {
         "plan_text": str(intent.slots.get("plan_text") or ""),
         "items": items,
         "index": 0,
         "started_at": time.time(),
         "token": "",
+        "repeat": repeat,
     }
     context.user_data[KEY_PLAN] = plan
 
     titles = ", ".join(str(i.get("title", "")) for i in items)
-    echo = (
-        f"oke, aku tangkep kamu mau {len(items)} bagian: {titles}.\n"
-        "aku susun dulu rencana mingguannya, lalu kita isi detailnya satu per satu ya ✨"
-    )
+    if repeat:
+        echo = (
+            f"oke, aku tangkep: {titles} — setiap hari selama {repeat['days']} hari "
+            f"mulai {start_date}.\nAku isi jamnya dulu ya ✨"
+        )
+    else:
+        echo = (
+            f"oke, aku tangkep kamu mau {len(items)} bagian: {titles}.\n"
+            "aku susun dulu rencana mingguannya, lalu kita isi detailnya satu per satu ya ✨"
+        )
     await update.message.reply_text(echo)
     await _advance(update, context, user_id, plan)
 
@@ -108,9 +165,10 @@ async def start_plan(update, context, user_id: int, intent, ai_service=None) -> 
 async def _advance(update, context, user_id: int, plan: dict) -> None:
     """Ask for the next missing slot, or present the confirmation preview."""
     items = plan["items"]
+    repeated = bool(plan.get("repeat"))
     while plan["index"] < len(items):
         item = items[plan["index"]]
-        needed = [s for s in detail_needed(item) if not _slot_value(item, s)]
+        needed = [s for s in detail_needed(item, repeated) if not _slot_value(item, s)]
         if needed:
             await update.message.reply_text(
                 f"bagian *{strip_markdown_for_telegram(str(item.get('title', '')))}* — "
@@ -122,8 +180,17 @@ async def _advance(update, context, user_id: int, plan: dict) -> None:
 
     plan["token"] = secrets.token_urlsafe(6)[:8]
     context.user_data[KEY_PLAN] = plan
+
+    preview = build_plan_preview(plan)
+    if repeated:
+        from services.date_range import expand_dates
+
+        dates = expand_dates(
+            str(plan["repeat"].get("start_date")), int(plan["repeat"].get("days"))
+        )
+        preview = build_repeat_preview(items, dates) + "\n\n" + preview
     await update.message.reply_text(
-        build_plan_preview(plan),
+        preview,
         parse_mode="Markdown",
         reply_markup=build_plan_keyboard(plan["token"]),
     )
@@ -148,13 +215,19 @@ async def handle_plan_answer(update, context, user_id: int, text: str) -> bool:
         return True
 
     item = items[plan["index"]]
-    needed = [s for s in detail_needed(item) if not _slot_value(item, s)]
+    needed = [
+        s for s in detail_needed(item, bool(plan.get("repeat")))
+        if not _slot_value(item, s)
+    ]
     if not needed:
         await _advance(update, context, user_id, plan)
         return True
 
     slot = needed[0]
-    value = _extract_slot(text, slot, await _today_for(user_id))
+    if slot == "title":
+        value = text.strip()[:120]
+    else:
+        value = _extract_slot(text, slot, await _today_for(user_id))
     if not value:
         await update.message.reply_text(
             f"aku belum nangkep {SLOT_LABELS.get(slot, slot)}-nya 😅 "
@@ -200,14 +273,32 @@ async def handle_plan_callback(update, context) -> None:
 
     context.user_data.pop(KEY_PLAN, None)
     if decision != "yes":
+        summary = plan_summary_text(plan)
+        repeated = plan.get("repeat")
+        if repeated:
+            from services.date_range import expand_dates
+
+            dates = expand_dates(
+                str(repeated.get("start_date")), int(repeated.get("days"))
+            )
+            summary = build_repeat_preview(plan.get("items") or [], dates) + "\n\n" + summary
         await query.edit_message_text(
-            plan_summary_text(plan) + "\n\n_oke, aku simpan sebagai rencana chat saja ya_",
+            summary + "\n\n_oke, aku simpan sebagai rencana chat saja ya_",
             parse_mode="Markdown",
         )
         return
 
     activities = 0
     meals = 0
+    repeated = plan.get("repeat")
+    dates: list[str] = []
+    if repeated:
+        from services.date_range import expand_dates
+
+        dates = expand_dates(
+            str(repeated.get("start_date")), int(repeated.get("days"))
+        )
+
     for item in plan.get("items") or []:
         kind = str(item.get("kind") or "activity").lower()
         title = str(item.get("title") or "").strip()
@@ -225,12 +316,15 @@ async def handle_plan_callback(update, context) -> None:
         elif kind == "activity":
             from services.activity_service import add_activity
 
-            when = f"{item.get('date')}T{item.get('time')}:00"
-            await add_activity(
-                update.effective_user.id, title, when,
-                description=str(item.get("notes") or ""),
-            )
-            activities += 1
+            for day in (dates or [str(item.get("date") or "")]):
+                if not day:
+                    continue
+                when = f"{day}T{item.get('time')}:00"
+                await add_activity(
+                    update.effective_user.id, title, when,
+                    description=str(item.get("notes") or ""),
+                )
+                activities += 1
 
     await query.edit_message_text(
         plan_summary_text(plan)

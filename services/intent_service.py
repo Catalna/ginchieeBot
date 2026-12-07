@@ -269,6 +269,12 @@ Pilih TEPAT SATU action:
    Kalau hanya pemicu tanpa detail (mis. "ingetin aku ya"), tetap ADD_ACTIVITY
    dengan missing berisi semua slot yang belum diketahui. JANGAN jatuh ke CHAT.
 
+    RENTANG: kalau user bilang "selama seminggu", "tiap hari", "7 hari ke depan",
+    atau "dari senin sampai minggu", isi juga:
+    "repeat": {{"days": 7, "start_text": "besok"}}
+    start_text boleh "besok", "lusa", "senin", "selasa", ..., "hari ini", atau
+    tanggal "YYYY-MM-DD". Kalau tidak disebut, pakai "besok". Jam cukup satu kali.
+
    URUTAN KATA TIDAK PENTING. Semua ini sama saja:
    - "aku mau ngechat pacar jam 2 sore"
    - "jam 2 sore aku mau ngechat pacar"
@@ -332,6 +338,7 @@ Contoh keputusan:
 - "buatin jadwal meeting" -> {{"action":"ADD_ACTIVITY","slots":{{"title":"meeting","date":"","time":""}},"missing":["date","time"],"reply":"boleh! hari dan jam berapa nih?","confidence":0.85}}
 - "salah, yang bener nasi gorengnya 150g" -> {{"action":"CORRECT_FOOD","slots":{{"target":"nasi goreng","foods":[{{"name":"nasi goreng","amount_g":150,"calories":240,"protein_g":6,"carbs_g":42,"fat_g":8}}]}},"missing":[],"reply":"oh oke, aku perbaiki ya!","confidence":0.9}}
 - "jadwal seminggu include jam makan, menu makan, jadwal lari" -> {{"action":"PLAN_WEEK","slots":{{"plan_text":"...","items":[{{"title":"jam makan","kind":"meal","date":"","time":""}},{{"title":"menu makan","kind":"note","date":"","time":""}},{{"title":"jadwal lari","kind":"activity","date":"","time":""}}]}},"missing":[],"reply":"oke aku susun dulu ya","confidence":0.9}}
+- "lari selama seminggu mulai besok" -> {{"action":"ADD_ACTIVITY","slots":{{"title":"lari","date":"","time":"","repeat":{{"days":7,"start_text":"besok"}}}},"missing":["time"],"reply":"jam berapa ya?","confidence":0.9}}
 - "ingat ya panggil aku Incess" -> {{"action":"SET_PREFERENCE","slots":{{"key":"nama_panggilan","value":"Incess"}},"missing":[],"reply":"oke Incess, aku ingat ya","confidence":0.95}}
 
 Balas dengan field yang selalu ada: action, slots, missing, reply, confidence.
@@ -463,6 +470,23 @@ def parse_intent(payload: Any) -> Optional[Intent]:
         slots["plan_text"] = str(slots.get("plan_text") or "").strip()
         if not slots["plan_text"] and slots["items"]:
             slots["plan_text"] = "Rencana: " + ", ".join(i["title"] for i in slots["items"])
+    if action in (ACTION_PLAN_WEEK, ACTION_ADD_ACTIVITY):
+        raw_repeat = slots.get("repeat")
+        if isinstance(raw_repeat, dict):
+            try:
+                days = int(raw_repeat.get("days") or 0)
+            except (TypeError, ValueError):
+                days = 0
+            if 2 <= days <= 30:
+                slots["repeat"] = {
+                    "days": days,
+                    "start_text": str(raw_repeat.get("start_text") or "besok").strip()[:40],
+                }
+            else:
+                slots.pop("repeat", None)
+        else:
+            slots.pop("repeat", None)
+
     if action == ACTION_SET_PREFERENCE:
         from services.preference_service import normalize_key
 

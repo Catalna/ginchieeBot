@@ -16,12 +16,31 @@ from bot.handlers.plan_handler import (  # noqa: E402
 
 class PlanHelpersTests(unittest.TestCase):
     def test_detail_needed_per_kind(self) -> None:
-        self.assertEqual(detail_needed({"kind": "meal"}), ["time"])
-        self.assertEqual(detail_needed({"kind": "activity"}), ["date", "time"])
-        self.assertEqual(detail_needed({"kind": "note"}), [])
+        self.assertEqual(detail_needed({"kind": "meal", "title": "makan"}), ["time"])
+        self.assertEqual(detail_needed({"kind": "activity", "title": "lari"}), ["date", "time"])
+        self.assertEqual(detail_needed({"kind": "note", "title": "menu"}), [])
 
     def test_unknown_kind_treated_as_activity(self) -> None:
-        self.assertEqual(detail_needed({}), ["date", "time"])
+        self.assertEqual(detail_needed({"title": "kegiatan"}), ["date", "time"])
+
+    def test_repeated_activity_only_needs_time(self) -> None:
+        self.assertEqual(
+            detail_needed({"kind": "activity", "title": "lari"}, repeated=True), ["time"]
+        )
+
+    def test_title_is_asked_when_missing(self) -> None:
+        self.assertEqual(detail_needed({"kind": "activity", "title": ""}), ["title", "date", "time"])
+
+    def test_repeat_preview_lists_all_dates(self) -> None:
+        from bot.handlers.plan_handler import build_repeat_preview
+
+        preview = build_repeat_preview(
+            [{"title": "lari pagi", "kind": "activity", "date": "2026-12-08", "time": "07:00"}],
+            ["2026-12-08", "2026-12-09", "2026-12-10"],
+        )
+        self.assertIn("lari pagi", preview)
+        self.assertIn("3 hari", preview)
+        self.assertIn("2026-12-10", preview)
 
     def test_summary_lists_every_item(self) -> None:
         plan = {
