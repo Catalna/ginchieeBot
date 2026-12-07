@@ -170,11 +170,15 @@ async def _advance(update, context, user_id: int, plan: dict) -> None:
         item = items[plan["index"]]
         needed = [s for s in detail_needed(item, repeated) if not _slot_value(item, s)]
         if needed:
-            await update.message.reply_text(
-                f"bagian *{strip_markdown_for_telegram(str(item.get('title', '')))}* — "
-                f"{SLOT_LABELS.get(needed[0], needed[0])} berapa nih?",
-                parse_mode="Markdown",
-            )
+            title = str(item.get("title") or "").strip()
+            if needed[0] == "title":
+                question = "kegiatannya apa nih? sebutkan judulnya ya"
+            else:
+                question = (
+                    f"bagian *{strip_markdown_for_telegram(title)}* — "
+                    f"{SLOT_LABELS.get(needed[0], needed[0])} berapa nih?"
+                )
+            await update.message.reply_text(question, parse_mode="Markdown")
             return
         plan["index"] += 1
 

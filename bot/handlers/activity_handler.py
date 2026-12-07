@@ -15,7 +15,7 @@ from telegram.ext import CallbackQueryHandler, CommandHandler, ContextTypes
 
 from services.activity_service import (
     delete_activity,
-    format_activity_datetime,
+    format_activity_for_user,
     get_all_user_activities,
     get_today_activities,
     get_upcoming_activities,
@@ -31,11 +31,14 @@ def _md(value) -> str:
     return strip_markdown_for_telegram(str(value))
 
 
-def _format_activity_item(item: dict) -> str:
+async def _format_activity_item(item: dict) -> str:
     title = item.get("title", "Kegiatan tanpa judul")
     activity_dt = item.get("activity_dt", "")
     desc = item.get("description", "")
-    time_str = format_activity_datetime(activity_dt) if activity_dt else ""
+    time_str = (
+        await format_activity_for_user(activity_dt, item.get("user_id"))
+        if activity_dt else ""
+    )
     desc_str = f"\n   📝 _{desc}_" if desc else ""
     return f"📌 *{_md(title)}*\n   🕒 {time_str} WIB{desc_str}\n"
 
@@ -64,7 +67,7 @@ async def agenda_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
         msg_parts.append("✨ *Hari Ini:*")
         for act in today:
             marker = "✅" if act.get("done") else "📌"
-            msg_parts.append(_format_activity_item(act).replace("📌", marker, 1))
+            msg_parts.append((await _format_activity_item(act)).replace("📌", marker, 1))
     else:
         msg_parts.append("✨ *Hari Ini:* Belum ada kegiatan khusus, santai dulu! ☕\n")
 
@@ -72,7 +75,7 @@ async def agenda_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
         msg_parts.append("🗓️ *7 Hari ke Depan:*")
         for act in future:
             marker = "✅" if act.get("done") else "📌"
-            msg_parts.append(_format_activity_item(act).replace("📌", marker, 1))
+            msg_parts.append((await _format_activity_item(act)).replace("📌", marker, 1))
 
     msg_parts.append(
         "\n💡 _Tips: Ketik langsung seperti:\n"
@@ -183,7 +186,7 @@ async def hapus_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
     text_parts = ["🗑️ *Pilih kegiatan yang ingin dihapus:*\n"]
 
     for act in activities:
-        dt_str = format_activity_datetime(act.get("activity_dt"))
+        dt_str = await format_activity_for_user(act.get("activity_dt"), user_id)
         label = f"❌ {act['title']} ({dt_str})"
         keyboard.append([
             InlineKeyboardButton(label, callback_data=f"del_activity:{act['id']}")

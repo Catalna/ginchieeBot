@@ -348,16 +348,26 @@ INDONESIAN_MONTHS = {
 }
 
 
-def format_activity_datetime(activity_dt, user_id: Optional[int] = None) -> str:
-    """Format an activity datetime for display, in the user's timezone."""
+def format_activity_datetime(
+    activity_dt,
+    user_id: Optional[int] = None,
+    tz_name: Optional[str] = None,
+) -> str:
+    """Format an activity datetime for display in `tz_name` (default: app zone)."""
     dt = _parse_datetime(activity_dt)
     if dt is None:
         return str(activity_dt or "")
     if dt.tzinfo is not None:
-        dt = dt.astimezone(pytz.timezone(_DEFAULT_TZ))
+        dt = dt.astimezone(pytz.timezone(tz_name or _DEFAULT_TZ))
     day_name = INDONESIAN_DAYS.get(dt.strftime("%A"), dt.strftime("%A"))
     month_name = INDONESIAN_MONTHS.get(dt.month, dt.strftime("%b"))
     return f"{day_name}, {dt.day} {month_name} • {dt.strftime('%H:%M')}"
+
+
+async def format_activity_for_user(activity_dt, user_id: Optional[int]) -> str:
+    """Display an activity time in the owning user's timezone."""
+    tz_name = await _tz_for(user_id) if user_id else _DEFAULT_TZ
+    return format_activity_datetime(activity_dt, user_id, tz_name)
 
 
 def slots_for_activity(needed: Sequence[str], current: dict) -> list[str]:

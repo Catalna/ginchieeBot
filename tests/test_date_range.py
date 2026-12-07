@@ -35,6 +35,28 @@ class DetectRepeatTests(unittest.TestCase):
                 self.assertIsNone(detect_repeat(text))
 
 
+class RangedPlanTests(unittest.TestCase):
+    """A vague range request must not be lost when the router says CHAT."""
+
+    def test_chat_with_range_is_promoted_to_a_plan(self) -> None:
+        from services.intent_service import ACTION_CHAT, Intent
+        from bot.handlers.message_handler import ranged_plan_from
+
+        repeat = detect_repeat("selama seminggu besok")
+        intent = ranged_plan_from(
+            "selama seminggu besok", Intent(action=ACTION_CHAT, slots={}), repeat
+        )
+        self.assertIsNotNone(intent)
+        self.assertEqual(len(intent.slots["items"]), 1)
+        self.assertEqual(intent.slots["repeat"], repeat)
+
+    def test_plain_chat_is_not_promoted(self) -> None:
+        from services.intent_service import ACTION_CHAT, Intent
+        from bot.handlers.message_handler import ranged_plan_from
+
+        self.assertIsNone(ranged_plan_from("halo", Intent(action=ACTION_CHAT, slots={}), None))
+
+
 class ExpandTests(unittest.TestCase):
     def test_seven_consecutive_days(self) -> None:
         self.assertEqual(
@@ -44,6 +66,14 @@ class ExpandTests(unittest.TestCase):
                 "2026-12-12", "2026-12-13", "2026-12-14",
             ],
         )
+
+    def test_crosses_month_and_year_boundary(self) -> None:
+        dates = expand_dates("2026-12-30", 7)
+        self.assertEqual(len(dates), 7)
+        self.assertEqual(dates[0], "2026-12-30")
+        self.assertEqual(dates[1], "2026-12-31")
+        self.assertEqual(dates[2], "2027-01-01")
+        self.assertEqual(dates[-1], "2027-01-05")
 
     def test_preview_mentions_count_and_days(self) -> None:
         preview = format_repeat_preview("lari pagi", expand_dates("2026-12-08", 7))

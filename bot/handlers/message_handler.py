@@ -29,6 +29,7 @@ from services.activity_service import (
     delete_activity,
     find_activity_by_reference,
     format_activity_datetime,
+    format_activity_for_user,
     get_all_user_activities,
     get_today_activities,
     get_upcoming_activities,
@@ -123,6 +124,39 @@ def _fmt_activity(activity: dict) -> str:
 
 
 # ── Entry point ───────────────────────────────────────────────────────────────
+
+def ranged_plan_from(text: str, intent: Intent, repeat: dict | None):
+    """Promote a vague range request into a plan the user can confirm.
+
+    The router may answer CHAT for "selama seminggu besok" because there is no
+    explicit verb. The local range signal must still win, otherwise the whole
+    request silently becomes small talk.
+    """
+    if not repeat or intent.action not in (ACTION_CHAT, ACTION_ADD_ACTIVITY):
+        return None
+
+    from services.intent_service import ACTION_PLAN_WEEK
+
+    days = int(repeat.get("days") or 7)
+    title = str(intent.slots.get("title") or "").strip()
+    return Intent(
+        action=ACTION_PLAN_WEEK,
+        slots={
+            "plan_text": (
+                f"{title} — setiap hari selama {days} hari" if title
+                else f"Setiap hari selama {days} hari"
+            ),
+            "items": [{
+                "title": title,
+                "kind": "activity",
+                "date": str(intent.slots.get("date") or ""),
+                "time": str(intent.slots.get("time") or ""),
+                "notes": str(intent.slots.get("description") or ""),
+            }],
+            "repeat": repeat,
+        },
+    )
+
 
 async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not update.effective_user or not update.message:
@@ -241,32 +275,13 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
         return
 
     repeat = intent.slots.get("repeat") or detect_repeat(text)
+    ranged = ranged_plan_from(text, intent, repeat)
+    if ranged is not None:
+        await start_plan(update, context, user_id, ranged, ai_service, repeat)
+        return
 
     if intent.action == ACTION_PLAN_WEEK:
         await start_plan(update, context, user_id, intent, ai_service, repeat)
-        return
-
-    if intent.action == ACTION_ADD_ACTIVITY and repeat:
-        # "lari selama seminggu mulai besok" is one item repeated daily, not a
-        # single event. Route it through the same confirm-before-save plan flow.
-        from services.intent_service import ACTION_PLAN_WEEK
-
-        title = str(intent.slots.get("title") or "").strip() or text.strip()[:120]
-        ranged_intent = Intent(
-            action=ACTION_PLAN_WEEK,
-            slots={
-                "plan_text": f"{title} — setiap hari selama {repeat['days']} hari",
-                "items": [{
-                    "title": title,
-                    "kind": "activity",
-                    "date": str(intent.slots.get("date") or ""),
-                    "time": str(intent.slots.get("time") or ""),
-                    "notes": str(intent.slots.get("description") or ""),
-                }],
-                "repeat": repeat,
-            },
-        )
-        await start_plan(update, context, user_id, ranged_intent, ai_service, repeat)
         return
 
     if intent.action == ACTION_SET_PREFERENCE:
@@ -387,23 +402,23 @@ async def _show_agenda(update, user_id: int) -> None:
     lines = ["📅 *agenda kamu*\n"]
     buttons: list[list[InlineKeyboardButton]] = []
 
-    def _entry(act: dict) -> str:
+    async def _entry(act: dict) -> str:
         marker = "✅" if act.get("done") else "📌"
         return (
             f"{marker} *{_md(act.get('title'))}*\n   🕒 "
-            f"{format_activity_datetime(act.get('activity_dt'))}"
+            f"{await format_activity_for_user(act.get('activity_dt'), user_id)}"
         )
 
     if today:
         lines.append("✨ *hari ini:*")
         for act in today:
-            lines.append(_entry(act))
+            lines.append(await _entry(act))
             buttons.append(_activity_buttons(act))
 
     if future:
         lines.append("\n🗓️ *7 hari ke depan:*")
         for act in future:
-            lines.append(_entry(act))
+            lines.append(await _entry(act))
             buttons.append(_activity_buttons(act))
 
     lines.append(
@@ -913,7 +928,7 @@ async def _build_preview(user_id: int, intent: Intent) -> str | None:
         remind = int(slots.get("remind_mins", 30) or 30)
         return (
             f"{verb} kegiatan *{_md(title)}*\n"
-            f"🕒 {format_activity_datetime(when)}\n"
+            f"🕒 {await format_activity_for_user(when, user_id)}\n"
             f"⏰ aku ingatkan {remind} menit sebelumnya"
         )
 
@@ -923,7 +938,7 @@ async def _build_preview(user_id: int, intent: Intent) -> str | None:
             return None
         return (
             f"hapus kegiatan *{_md(existing.get('title'))}* "
-            f"({format_activity_datetime(existing.get('activity_dt'))})"
+            f"({await format_activity_for_user(existing.get('activity_dt'), user_id)})"
         )
 
     if action == ACTION_MARK_DONE:
@@ -1030,7 +1045,7 @@ async def handle_done_callback(update: Update, context: ContextTypes.DEFAULT_TYP
     # Re-render the entry in place so the row now reads as completed.
     await query.edit_message_text(
         f"✅ *{_md(updated['title'])}* selesai ya. mantap! 🎉\n"
-        f"🕒 {format_activity_datetime(updated['activity_dt'])}",
+        f"🕒 {await format_activity_for_user(updated['activity_dt'], user_id)}",
         parse_mode="Markdown",
         reply_markup=InlineKeyboardMarkup([_activity_buttons(updated)]),
     )
@@ -1055,7 +1070,7 @@ async def handle_undone_callback(update: Update, context: ContextTypes.DEFAULT_T
 
     await query.edit_message_text(
         f"📌 *{_md(updated['title'])}*\n"
-        f"🕒 {format_activity_datetime(updated['activity_dt'])}\n\n"
+        f"🕒 {await format_activity_for_user(updated['activity_dt'], user_id)}\n\n"
         f"_oke, aku aktifin lagi ya_",
         parse_mode="Markdown",
         reply_markup=InlineKeyboardMarkup([_activity_buttons(updated)]),
@@ -1187,7 +1202,7 @@ async def _run_action(user_id: int, intent: Intent):
         message = (
             f"✅ oke, udah aku catat!\n\n"
             f"📌 *{_md(title)}*\n"
-            f"🕒 {format_activity_datetime(when)} WIB\n"
+            f"🕒 {await format_activity_for_user(when, user_id)}\n"
             f"⏰ aku ingatkan {remind} menit sebelumnya 🔔"
         )
         return message, InlineKeyboardMarkup([[
@@ -1212,7 +1227,7 @@ async def _run_action(user_id: int, intent: Intent):
             return "gagal memperbarui kegiatannya", None
         return (
             f"✅ udah aku ubah!\n\n📌 *{_md(updated['title'])}*\n"
-            f"🕒 {format_activity_datetime(updated['activity_dt'])} WIB",
+            f"🕒 {await format_activity_for_user(updated['activity_dt'], user_id)}",
             None,
         )
 

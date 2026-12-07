@@ -13,6 +13,7 @@ from telegram.ext import ContextTypes, MessageHandler, filters
 
 from services.activity_service import (
     add_activity,
+    format_activity_for_user,
     get_upcoming_activities,
 )
 from services.nutrition_service import (
@@ -158,12 +159,7 @@ async def handle_photo(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
             remind_mins=remind,
         )
 
-        dt_str = activity_dt
-        try:
-            dt_obj = datetime.fromisoformat(activity_dt)
-            dt_str = dt_obj.strftime("%A, %d %b %Y • %H:%M")
-        except Exception:
-            dt_str = str(activity_dt)[:16].replace("T", " ")
+        dt_str = await format_activity_for_user(activity_dt, user_id)
 
         desc_line = f"📝 _{desc}_\n" if desc else ""
         comment = result.get("comment", "")
@@ -174,7 +170,7 @@ async def handle_photo(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
             f"✅ *Sudah dicatat ke agendamu:*\n"
             f"📌 *{title}*\n"
             f"{desc_line}"
-            f"🕒 {dt_str} WIB\n"
+            f"🕒 {dt_str}\n"
             f"⏰ Aku ingatkan {remind} menit sebelumnya 🔔\n"
             f"{comment_line}\n"
             f"_Ketik /agenda untuk lihat semua kegiatanmu!_ 🌸"
