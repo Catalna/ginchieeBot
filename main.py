@@ -40,15 +40,20 @@ from telegram.ext import (
 from telegram.request import HTTPXRequest
 
 from config.settings import (
+    ADMIN_USER_ID,
     ALLOWED_USER_IDS,
     GEMINI_MODEL,
+    INACTIVITY_CHECKIN_HOUR,
+    INACTIVITY_DAYS,
     LOG_LEVEL,
+    MONITORED_USER_ID,
     TELEGRAM_BOT_TOKEN,
 )
 from database.connection import close_db, init_db
 from database.migrations import run_migrations
 from services.ai_service import AIService
 from services.scheduler_service import start_scheduler, stop_scheduler
+from services.inactivity_service import record_interaction, resolve_open_notice
 
 # ── Health Check HTTP Server for Cloud Hosting (HF Spaces / Render) ───────────
 
@@ -229,6 +234,13 @@ async def _allow_list_gate(update: Update, context: ContextTypes.DEFAULT_TYPE) -
     """
     if not await is_allowed(update, context):
         raise ApplicationHandlerStop()
+    user = update.effective_user
+    if user is not None:
+        try:
+            await record_interaction(user.id)
+            await resolve_open_notice(user.id)
+        except Exception:
+            logger.exception("Could not record user interaction for %s", user.id)
 
 
 def build_app() -> Application:
