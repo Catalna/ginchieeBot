@@ -14,6 +14,7 @@ TTL, so a stale inline button can never re-trigger an old action and a container
 restart simply invalidates whatever was pending.
 """
 
+import asyncio
 import inspect
 import logging
 import re
@@ -319,15 +320,30 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
 
     pending_note = _draft_note(draft) if draft else ""
 
+    # ── Parallel: all five calls are independent DB reads ──────────────────
+    profile_task = _profile_block(user_id)
+    activities_task = get_all_user_activities(user_id, limit=10)
+    food_task = get_recent_food_logs(user_id, limit=6)
+    prefs_task = get_preferences(user_id)
+    user_task = get_user(user_id)
+
+    profile, recent_activities, recent_food, preferences, user = await asyncio.gather(
+        profile_task,
+        activities_task,
+        food_task,
+        prefs_task,
+        user_task,
+    )
+
     intent = await route_message(
         ai_service=ai_service,
         message=text,
-        profile=await _profile_block(user_id),
-        recent_activities=await get_all_user_activities(user_id, limit=10),
-        recent_food=await get_recent_food_logs(user_id, limit=6),
+        profile=profile,
+        recent_activities=recent_activities,
+        recent_food=recent_food,
         pending_note=pending_note,
-        preferences=await get_preferences(user_id),
-        tz_name=(await get_user(user_id) or {}).get("timezone"),
+        preferences=preferences,
+        tz_name=(user or {}).get("timezone"),
     )
 
     # A pending activity draft absorbs follow-up slot-filling messages.
@@ -472,9 +488,12 @@ async def _execute_log_food(update, context, user_id, text, intent, ai_service) 
 
     logged = await log_food_items(user_id, items)
 
-    profile = await get_diet_profile(user_id)
+    # profile and history are independent; fetch both together.
+    profile, history = await asyncio.gather(
+        get_diet_profile(user_id),
+        get_nutrition_history(user_id, days=5),
+    )
     progress = await get_daily_progress(user_id) if profile else None
-    history = await get_nutrition_history(user_id, days=5) if profile else []
 
     response = await ai_service.generate_food_response(
         logged_items=logged,
@@ -500,8 +519,10 @@ async def _execute_log_food(update, context, user_id, text, intent, ai_service) 
 
 
 async def _handle_chat(update, context, user_id, text, ai_service) -> None:
-    history = await get_recent_conversations(user_id)
-    chat_context = await _build_chat_context(user_id)
+    history, chat_context = await asyncio.gather(
+        get_recent_conversations(user_id),
+        _build_chat_context(user_id),
+    )
 
     response = await ai_service.chat(message=text, context=chat_context, history=history)
     await update.message.reply_text(response)
@@ -509,8 +530,10 @@ async def _handle_chat(update, context, user_id, text, ai_service) -> None:
 
 
 async def _show_agenda(update, user_id: int) -> None:
-    today = await get_today_activities(user_id)
-    upcoming = await get_upcoming_activities(user_id, days=7)
+    today, upcoming = await asyncio.gather(
+        get_today_activities(user_id),
+        get_upcoming_activities(user_id, days=7),
+    )
     today_ids = {a["id"] for a in today}
     future = [a for a in upcoming if a["id"] not in today_ids]
 
@@ -570,8 +593,19 @@ def _activity_buttons(act: dict) -> list[InlineKeyboardButton]:
 
 
 async def _build_chat_context(user_id: int) -> dict:
-    profile = await get_diet_profile(user_id)
-    user = await get_user(user_id)
+    # All eight calls below are independent DB reads — fire them together.
+    profile, user, consumed, food_logs, schedules, activities, history, preferences = (
+        await asyncio.gather(
+            get_diet_profile(user_id),
+            get_user(user_id),
+            get_daily_consumed(user_id),
+            get_today_food_logs(user_id),
+            get_meal_schedules(user_id),
+            get_upcoming_activities(user_id, days=7),
+            get_nutrition_history(user_id, days=7),
+            get_preferences(user_id),
+        )
+    )
 
     return {
         "profile": {
@@ -579,20 +613,22 @@ async def _build_chat_context(user_id: int) -> dict:
             "name": user["name"] if user else "User",
         },
         "target": None,
-        "consumed": await get_daily_consumed(user_id),
-        "food_logs": await get_today_food_logs(user_id),
-        "schedules": await get_meal_schedules(user_id),
-        "upcoming_activities": await get_upcoming_activities(user_id, days=7),
-        "nutrition_history": await get_nutrition_history(user_id, days=7),
+        "consumed": consumed,
+        "food_logs": food_logs,
+        "schedules": schedules,
+        "upcoming_activities": activities,
+        "nutrition_history": history,
         "adaptive_target": None,
-        "preferences": await get_preferences(user_id),
+        "preferences": preferences,
         "timezone": (user or {}).get("timezone"),
     }
 
 
 async def _profile_block(user_id: int) -> dict:
-    profile = await get_diet_profile(user_id)
-    user = await get_user(user_id)
+    profile, user = await asyncio.gather(
+        get_diet_profile(user_id),
+        get_user(user_id),
+    )
     if not profile:
         return {"name": user["name"] if user else "User"}
     return {**dict(profile), "name": user["name"] if user else "User"}

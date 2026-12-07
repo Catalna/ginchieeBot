@@ -4,6 +4,7 @@ Handles photo messages sent by users.
 Uses Gemini Vision to classify & process photos (food, event poster, general).
 """
 
+import asyncio
 import logging
 from datetime import datetime
 
@@ -37,14 +38,19 @@ logger = logging.getLogger(__name__)
 
 async def _build_chat_context(user_id: int) -> dict:
     """Build context dict for AI service."""
-    user = await get_user(user_id)
-    profile = await get_diet_profile(user_id)
-    target = await get_nutrition_target(user_id)
-    consumed = await get_daily_consumed(user_id)
-    food_logs = await get_today_food_logs(user_id)
-    schedules = await get_meal_schedules(user_id)
-    upcoming_activities = await get_upcoming_activities(user_id, days=3)
-    history = await get_nutrition_history(user_id, days=5)
+    # All reads are independent — fire them together.
+    user, profile, target, consumed, food_logs, schedules, activities, history = (
+        await asyncio.gather(
+            get_user(user_id),
+            get_diet_profile(user_id),
+            get_nutrition_target(user_id),
+            get_daily_consumed(user_id),
+            get_today_food_logs(user_id),
+            get_meal_schedules(user_id),
+            get_upcoming_activities(user_id, days=3),
+            get_nutrition_history(user_id, days=5),
+        )
+    )
     adaptive = await get_adaptive_target(user_id)
 
     return {
@@ -61,7 +67,7 @@ async def _build_chat_context(user_id: int) -> dict:
         "consumed": consumed,
         "food_logs": food_logs[-5:] if food_logs else [],
         "schedules": schedules,
-        "upcoming_activities": upcoming_activities,
+        "upcoming_activities": activities,
         "nutrition_history": history,
         "timezone": (user or {}).get("timezone"),
         "adaptive_target": adaptive,

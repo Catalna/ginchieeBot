@@ -8,6 +8,7 @@ commands are thin conveniences that route through the same pipeline instead of
 duplicating parsing logic.
 """
 
+import asyncio
 import logging
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
@@ -56,8 +57,10 @@ async def agenda_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
     except Exception:
         pass
 
-    today = await get_today_activities(user_id)
-    upcoming = await get_upcoming_activities(user_id, days=7)
+    today, upcoming = await asyncio.gather(
+        get_today_activities(user_id),
+        get_upcoming_activities(user_id, days=7),
+    )
     today_ids = {a["id"] for a in today}
     future = [a for a in upcoming if a["id"] not in today_ids]
 
