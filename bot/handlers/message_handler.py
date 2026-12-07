@@ -103,6 +103,7 @@ SLOT_QUESTIONS = {
     "title": "judulnya apa nih?",
     "date": "hari apa tanggal berapa?",
     "time": "jam berapa?",
+    "name": "nama panggilan baru kamu apa nih?",
 }
 
 #: Slots an activity needs, in the order they should be asked for.
@@ -133,6 +134,24 @@ def _fmt_activity(activity: dict) -> str:
 
 
 # ── Entry point ───────────────────────────────────────────────────────────────
+
+_NAME_CHANGE_RE = re.compile(
+    r"\b(ganti|ubah|tukar|gantiin)\b.*\b(nama|panggil|panggilan|panggilanku)\b"
+    r"|\bpanggil(anku)?\s+aku\b"
+    r"|\bnama(ku)?\s+(sekarang|jadi|udah)\b"
+    r"|\b(ganti|ubah)\s+panggilan",
+    re.IGNORECASE,
+)
+
+
+def _is_name_change_request(text: str) -> bool:
+    """True when the user is explicitly asking to change their nickname.
+
+    Used to break out of a stale draft: 'Panggil aku Ary' must never be treated
+    as the answer to an old 'jam berapa?' question.
+    """
+    return bool(_NAME_CHANGE_RE.search(str(text or "")))
+
 
 def ranged_plan_from(text: str, intent: Intent, repeat: dict | None):
     """Promote a vague range request into a plan the user can confirm.
@@ -253,9 +272,28 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
     except Exception as exc:
         logger.debug("Failed to send typing action: %s", exc)
 
+    # An explicit nickname request always wins over any stale draft. It must
+    # never be swallowed as the answer to an old "jam berapa?" question.
+    name_change = _is_name_change_request(text)
+
     if KEY_EDIT in context.user_data:
-        if await handle_edit_answer(update, context, user_id, text):
+        if name_change or (
+            time.time() - context.user_data[KEY_EDIT].get("started_at", 0)
+            > DRAFT_TTL_SECONDS
+        ):
+            context.user_data.pop(KEY_EDIT, None)
+        elif await handle_edit_answer(update, context, user_id, text):
             return
+
+    # Drop a plan that has been sitting idle for hours. Telegram keeps the old
+    # inline buttons on screen, but they are already expired; leaving the state
+    # alive made a greeting 7 hours later get parsed as a schedule answer.
+    if KEY_PLAN in context.user_data and (
+        name_change
+        or time.time() - context.user_data[KEY_PLAN].get("started_at", 0)
+        > DRAFT_TTL_SECONDS
+    ):
+        context.user_data.pop(KEY_PLAN, None)
 
     # A plan in progress owns the next text answer. It is checked BEFORE the
     # older single-activity draft so slot filling cannot leak between flows.
@@ -269,9 +307,13 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
 
     draft = context.user_data.get(KEY_DRAFT)
 
-    # An abandoned draft must not outlive the conversation that created it.
-    if draft and (time.time() - draft.get("started_at", 0)) > DRAFT_TTL_SECONDS:
-        logger.info("Dropping expired %s draft", draft.get("action"))
+    # An abandoned draft must not outlive the conversation that created it,
+    # and an explicit nickname request always breaks out of any open draft.
+    if draft and (
+        name_change
+        or (time.time() - draft.get("started_at", 0)) > DRAFT_TTL_SECONDS
+    ):
+        logger.info("Dropping stale %s draft", draft.get("action"))
         context.user_data.pop(KEY_DRAFT, None)
         draft = None
 
@@ -349,6 +391,19 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
 
     if intent.action == ACTION_PLAN_WEEK:
         await start_plan(update, context, user_id, intent, ai_service, repeat)
+        return
+
+    if intent.action == ACTION_CHANGE_NAME and intent.is_complete:
+        updated = await update_user_name(
+            user_id, str(intent.slots.get("name") or "").strip()
+        )
+        if updated:
+            await update.message.reply_text(
+                f"✅ oke, mulai sekarang aku panggil kamu *{_md(updated['name'])}* ya ✨",
+                parse_mode="Markdown",
+            )
+        else:
+            await update.message.reply_text("hmm, nama panggilan belum aku tangkep. coba lagi ya")
         return
 
     if intent.action == ACTION_SET_PREFERENCE:
@@ -829,19 +884,21 @@ def _today_for_draft() -> date:
 
 
 async def _finish_activity_draft(update, context, user_id, draft, text) -> None:
-    """Save a fully-specified activity and reply with its undo/delete buttons."""
+    """Finish a draft using its REAL action, not a hardcoded ADD_ACTIVITY.
+
+    The old version always built an ADD_ACTIVITY Intent, so a completed
+    CHANGE_NAME draft (name="Ary") was executed as an activity with empty
+    date/time and replied "tanggal atau jamnya masih kurang lengkap nih".
+    """
+    action = draft.get("action") or ACTION_ADD_ACTIVITY
     await _apply_confirmed_action(
         user_id,
-        Intent(
-            action=ACTION_ADD_ACTIVITY,
-            slots=draft["slots"],
-            missing=[],
-        ),
+        Intent(action=action, slots=draft.get("slots") or {}, missing=[]),
         reply_fn=lambda message, keyboard: update.message.reply_text(
             message, parse_mode="Markdown", reply_markup=keyboard
         ),
     )
-    await _remember(user_id, text, "kegiatan disimpan")
+    await _remember(user_id, text, "draft diselesaikan")
 
 
 async def _ask_for_missing(update: Update, draft: dict) -> None:

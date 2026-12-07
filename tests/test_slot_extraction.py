@@ -288,6 +288,29 @@ class DraftDoesNotTrapOtherTopicsTests(unittest.TestCase):
         self.assertEqual(merged["slots"]["name"], "Bella")
         self.assertEqual(merged["missing"], [])
 
+    def test_name_slot_has_a_human_question(self) -> None:
+        from bot.handlers.message_handler import SLOT_QUESTIONS
+
+        self.assertIn("name", SLOT_QUESTIONS)
+        self.assertNotEqual(SLOT_QUESTIONS["name"], "name")
+        self.assertIn("nama", SLOT_QUESTIONS["name"].lower())
+
+    def test_name_change_phrase_is_recognised_as_topic_change(self) -> None:
+        from bot.handlers.message_handler import _is_name_change_request
+
+        for text in (
+            "Bisa ganti panggilanku ga?",
+            "Panggil aku Ary",
+            "ganti nama aku jadi Bella",
+            "namaku sekarang Gyna",
+        ):
+            with self.subTest(text=text):
+                self.assertTrue(_is_name_change_request(text))
+
+        for text in ("halo", "jam 9 pagi", "besok", "aku makan nasi"):
+            with self.subTest(text=text):
+                self.assertFalse(_is_name_change_request(text))
+
     def test_merge_generic_draft_does_not_overwrite(self) -> None:
         from services.intent_service import ACTION_CHANGE_NAME
 
