@@ -18,6 +18,7 @@ from services.nutrition_service import (
     get_today_food_logs,
 )
 from services.user_service import get_user, has_diet_profile, user_exists
+from services.target_service import get_active_target
 
 logger = logging.getLogger(__name__)
 
@@ -72,6 +73,7 @@ async def today_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
     food_logs = await get_today_food_logs(user_id)
     history = await get_nutrition_history(user_id, days=7)
     adaptive = await get_adaptive_target(user_id)
+    active_t = await get_active_target(user_id)
 
     user = await get_user(user_id)
     tz_name = (user or {}).get("timezone") or APP_TIMEZONE
@@ -87,14 +89,22 @@ async def today_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
     p = progress["percentage"]
 
     # ── Active target: use adaptive if available and has data ──────────────────
-    show_adaptive = adaptive and adaptive.get("days_analysed", 0) >= 2
+    show_adaptive = active_t and active_t.get("source") in {"adaptive", "confirmed"}
     if show_adaptive:
-        active_t = adaptive
-        adj = adaptive["adjustment_kcal"]
+        adj = active_t.get("adjustment_kcal", active_t["calories"] - t["calories"])
         adj_sign = "+" if adj >= 0 else ""
-        trend_label = adaptive.get("trend_label", "")
-    else:
-        active_t = t
+        trend_label = (
+            "target yang kamu setujui"
+            if active_t.get("source") == "confirmed"
+            else adaptive.get("trend_label", "")
+        )
+    active_t = active_t or t
+
+    # Progress percentages must use the same target shown in the report.
+    p = {
+        key: round((c[key] / active_t[key]) * 100) if active_t.get(key) else 0
+        for key in ("calories", "protein_g", "carbs_g", "fat_g")
+    }
 
     # Progress bars (vs active target)
     cal_bar   = _progress_bar(p["calories"])
@@ -110,9 +120,9 @@ async def today_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
 
     if show_adaptive:
         lines.append(
-            f"🎯 *Target Adaptif:* {active_t['calories']} kcal "
-            f"(`basis {active_t['base_calories']} kcal, {adj_sign}{adj} kcal`)\n"
-            f"_📈 Tren {adaptive['days_analysed']} hari terakhir: {trend_label}_\n"
+            f"🎯 *Target Aktif:* {active_t['calories']} kcal "
+            f"(`basis {t['calories']} kcal, {adj_sign}{adj} kcal`)\n"
+            f"_📈 {trend_label}_\n"
         )
     else:
         lines.append(f"🎯 *Target:* {t['calories']} kcal\n")

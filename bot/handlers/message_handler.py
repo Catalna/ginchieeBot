@@ -72,6 +72,7 @@ from services.nutrition_service import (
     user_today,
 )
 from services.date_range import detect_repeat
+from services.target_service import get_active_target
 from services.personality import strip_markdown_for_telegram
 from services.preference_service import get_preferences, set_preference
 from bot.handlers.plan_handler import (
@@ -494,6 +495,10 @@ async def _execute_log_food(update, context, user_id, text, intent, ai_service) 
         get_nutrition_history(user_id, days=5),
     )
     progress = await get_daily_progress(user_id) if profile else None
+    if progress:
+        active_target = await get_active_target(user_id)
+        if active_target:
+            progress["target"] = active_target
 
     response = await ai_service.generate_food_response(
         logged_items=logged,
@@ -511,6 +516,15 @@ async def _execute_log_food(update, context, user_id, text, intent, ai_service) 
             f"K: {item['carbs_g']:.1f}g | L: {item['fat_g']:.1f}g)"
         )
     lines.append(f"\n🔥 *Total: {total_cal:.0f} kcal*")
+    if progress:
+        remaining = max(
+            0,
+            progress["target"]["calories"] - progress["consumed"]["calories"],
+        )
+        lines.append(
+            f"🎯 sisa *{remaining:.0f} kcal* dari target "
+            f"{progress['target']['calories']} kcal hari ini"
+        )
     lines.append("\n_/today buat lihat progress lengkap_")
 
     await update.message.reply_text("\n".join(lines), parse_mode="Markdown")

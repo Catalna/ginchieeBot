@@ -17,6 +17,7 @@ from services.nutrition_service import (
 )
 from services.personality import strip_markdown_for_telegram
 from services.user_service import has_diet_profile, user_exists
+from services.target_service import get_active_target
 
 logger = logging.getLogger(__name__)
 
@@ -67,7 +68,9 @@ async def log_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
     # Sending two separate messages felt mechanical and doubled the noise.
     has_profile = await has_diet_profile(user_id)
     progress = await get_daily_progress(user_id) if has_profile else None
-    adaptive_target = await get_adaptive_target(user_id) if has_profile else None
+    adaptive_target = await get_active_target(user_id) if has_profile else None
+    if progress and adaptive_target:
+        progress["target"] = adaptive_target
     history = await get_nutrition_history(user_id, days=5) if has_profile else []
 
     response = await ai_service.generate_food_response(
@@ -94,7 +97,7 @@ async def log_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
     if progress:
         target = (
             adaptive_target["calories"]
-            if adaptive_target and adaptive_target.get("days_analysed", 0) >= 2
+            if adaptive_target
             else progress["target"]["calories"]
         )
         remaining = max(0, target - progress["consumed"]["calories"])

@@ -1,5 +1,6 @@
 import unittest
 from datetime import datetime, timedelta, timezone
+from unittest.mock import AsyncMock
 
 
 class InactivityDecisionTests(unittest.TestCase):
@@ -53,6 +54,20 @@ class InactivityDecisionTests(unittest.TestCase):
         action = decide_inactivity_action(last, None, now=now, days=3)
 
         self.assertEqual(action, "none")
+
+
+class InactivityPersistenceTests(unittest.IsolatedAsyncioTestCase):
+    async def test_record_interaction_binds_one_user_id(self):
+        from services.inactivity_service import record_interaction
+
+        db = AsyncMock()
+        with unittest.mock.patch(
+            "services.inactivity_service.get_db", AsyncMock(return_value=db)
+        ):
+            await record_interaction(6668307937)
+
+        args = db.execute.await_args.args
+        self.assertEqual(args[1], (6668307937,))
 
 
 if __name__ == "__main__":

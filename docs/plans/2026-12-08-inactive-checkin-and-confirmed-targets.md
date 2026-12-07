@@ -18,13 +18,16 @@
 - Check-in asks whether the user is okay. It does not lead with diet or weight commentary.
 - Only one check-in is sent until the user responds again.
 - If there is still no response when the next daily check runs, notify the admin once and stop repeating until a response arrives.
-- Target proposals based on eating patterns are offered separately and require one explicit button confirmation before being stored.
+- A weekly nutrition review is a separate message, sent Monday at 09:00 local time only if the user is active and has enough logged data.
+- Target proposals based on eating patterns require one explicit button confirmation before being stored.
+- The “butuh bantuan” check-in button resolves the inactivity episode and immediately sends the admin a status-only alert.
 
 ## File Structure
 
 - `database/migrations/0004_inactivity_and_targets.sql` — tables for interaction tracking, check-in state, and confirmed targets.
+- `database/migrations/0006_nutrition_target_proposals.sql` — durable one-pending-proposal state for weekly review callbacks.
 - `services/inactivity_service.py` — read/write inactivity state and decide whether to check in or notify.
-- `services/target_service.py` — calculate a proposed target from recent eating patterns and store only confirmed targets.
+- `services/target_service.py` — calculate weekly proposals, persist pending/approved/declined states, and resolve the active target.
 - `bot/handlers/checkin_handler.py` — callback handlers for check-in acknowledgment and target approval/rejection.
 - `services/scheduler_service.py` — add a daily inactivity job.
 - `main.py` — register check-in callbacks and mark incoming updates as activity.
@@ -57,10 +60,13 @@
 - Send one warm check-in: "Hai, aku cuma mau mastiin kamu baik-baik saja..."
 - If still inactive, send admin: "Aku sudah cek-in ... tapi belum ada respons."
 - Register ack buttons: "iya, aku baik-baik saja" / "butuh bantuan".
+- The help button alerts admin immediately and asks the user what help they need.
 - Never send more than one check-in or admin notification per episode.
 
-### Task 4: Confirmed target proposals
+### Task 4: Weekly nutrition review and confirmed target proposals
 
+- Send a weekly nutrition review separately from the wellness check-in, Monday at 09:00 local time.
+- Skip the weekly review if the user is in an unresolved inactivity episode.
 - Build a proposal from 3 recent logged eating days, requiring at least 2 meaningful days before proposing.
 - Show old target, proposed target, and reason.
 - Buttons: approve / decline.

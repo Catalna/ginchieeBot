@@ -81,6 +81,7 @@ def start_health_server(port: int = 7860) -> None:
 # ── Handlers ──────────────────────────────────────────────────────────────────
 from bot.conversations.onboarding import build_onboarding_conversation
 from bot.handlers.activity_handler import build_activity_handlers
+from bot.handlers.checkin_handler import build_checkin_handlers
 from bot.handlers.food_handler import build_food_handlers
 from bot.handlers.help_handler import build_help_handlers
 from bot.handlers.message_handler import (
@@ -300,6 +301,9 @@ def build_app() -> Application:
         app.add_handler(handler)
 
     for handler in build_preference_handlers():
+        app.add_handler(handler)
+
+    for handler in build_checkin_handlers():
         app.add_handler(handler)
 
     # Free-form text is handled by the intent router.

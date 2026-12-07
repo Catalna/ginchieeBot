@@ -21,6 +21,8 @@ Bot Telegram yang membantu kamu menjaga pola makan melalui reminder cerdas, food
 - ⏰ **Intelligent Reminder** — Reminder makan yang personal & kontekstual
 - 👤 **User Profile** — Setup profil & target nutrisi personal
 - 🎯 **Daily Progress** — Pantau progress nutrisi harian
+- 💛 **Wellness Check-in** — Check-in sekali setelah 3 hari tanpa respons; admin menerima status singkat bila tetap belum ada respons
+- ✅ **Target Review** — Usulan target mingguan hanya diterapkan setelah user menyetujuinya
 
 ## 🚀 Quick Start
 
@@ -130,6 +132,10 @@ ginchiee-bot/
 | `GEMINI_API_KEY` | ✅ | API key Google AI Studio |
 | `DATABASE_URL` | ✅ | Connection string Postgres |
 | `ALLOWED_USER_IDS` | — | Batasi bot ke user id tertentu (koma) |
+| `MONITORED_USER_ID` | — | Telegram user ID yang dipantau untuk check-in (default akun Gyna) |
+| `ADMIN_USER_ID` | — | Telegram user ID penerima notifikasi (default akun Ary) |
+| `INACTIVITY_DAYS` | — | Jeda sebelum check-in, default `3` |
+| `INACTIVITY_CHECKIN_HOUR` | — | Jam check-in menurut timezone user, default `9` |
 | `AI_TEMPERATURE` | — | Default `0.95` |
 | `GEMINI_MODEL` | — | Default `gemini-flash-lite-latest` |
 

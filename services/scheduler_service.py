@@ -4,15 +4,25 @@ APScheduler setup — checks due meal reminders and activity reminders every min
 """
 
 import logging
-from datetime import datetime
+from datetime import datetime, timedelta
 
 import pytz
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
+from telegram import InlineKeyboardButton, InlineKeyboardMarkup
 
 from services.activity_service import get_due_activity_reminders, mark_reminded
+from services.inactivity_service import (
+    decide_inactivity_action,
+    get_last_interaction,
+    get_open_notice,
+    mark_admin_notified,
+    mark_checkin_sent,
+    start_notice,
+)
 from services.reminder_service import generate_reminder_message
-from services.user_service import get_all_active_schedules
+from services.target_service import create_target_proposal
+from services.user_service import get_all_active_schedules, get_user
 
 logger = logging.getLogger(__name__)
 
@@ -28,6 +38,148 @@ def get_scheduler() -> AsyncIOScheduler:
     if _scheduler is None:
         _scheduler = AsyncIOScheduler()
     return _scheduler
+
+
+async def _run_inactivity_check(
+    bot,
+    *,
+    user_id: int,
+    admin_user_id: int,
+    monitored_user_id: int,
+    days: int,
+    checkin_hour: int,
+    now: datetime | None = None,
+    timezone_name: str = "Asia/Jakarta",
+) -> None:
+    """Send a check-in at the user's local hour and alert the admin once."""
+    if user_id != monitored_user_id:
+        return
+
+    now = now or datetime.now(pytz.utc)
+    try:
+        user_tz = pytz.timezone(timezone_name)
+    except Exception:
+        user_tz = pytz.timezone("Asia/Jakarta")
+    now_local = now.astimezone(user_tz)
+    if now_local.hour != checkin_hour:
+        return
+
+    last_interaction = await get_last_interaction(user_id)
+    notice = await get_open_notice(user_id)
+    action = decide_inactivity_action(last_interaction, notice, now=now, days=days)
+
+    if action == "send_checkin":
+        notice = await start_notice(user_id, last_interaction)
+        if not notice:
+            return
+        keyboard = InlineKeyboardMarkup([[
+            InlineKeyboardButton("✅ aku baik-baik saja", callback_data="checkin:ok"),
+            InlineKeyboardButton("🆘 butuh bantuan", callback_data="checkin:help"),
+        ]])
+        await bot.send_message(
+            chat_id=user_id,
+            text="Hai, aku cuma mau memastikan kamu baik-baik saja. Kalau sempat, kabari aku ya 💛",
+            reply_markup=keyboard,
+        )
+        await mark_checkin_sent(notice["id"], now)
+        return
+
+    if action == "notify_admin" and notice:
+        await bot.send_message(
+            chat_id=admin_user_id,
+            text="Info dari Ginchiee: user yang kamu pantau belum merespons check-in selama 24 jam.",
+        )
+        await mark_admin_notified(notice["id"], now)
+
+
+async def _check_monitored_user_inactivity(
+    bot,
+    *,
+    monitored_user_id: int,
+    admin_user_id: int,
+    days: int,
+    checkin_hour: int,
+) -> None:
+    if monitored_user_id <= 0 or admin_user_id <= 0:
+        return
+    user = await get_user(monitored_user_id)
+    await _run_inactivity_check(
+        bot,
+        user_id=monitored_user_id,
+        admin_user_id=admin_user_id,
+        monitored_user_id=monitored_user_id,
+        days=days,
+        checkin_hour=checkin_hour,
+        timezone_name=(user or {}).get("timezone") or "Asia/Jakarta",
+    )
+
+
+async def _run_weekly_target_review(
+    bot,
+    *,
+    user_id: int,
+    monitored_user_id: int,
+    timezone_name: str,
+    now: datetime | None = None,
+) -> None:
+    """Offer a separate weekly target review only to an active user."""
+    if user_id != monitored_user_id:
+        return
+    now = now or datetime.now(pytz.utc)
+    try:
+        user_tz = pytz.timezone(timezone_name)
+    except Exception:
+        user_tz = pytz.timezone("Asia/Jakarta")
+    local_now = now.astimezone(user_tz)
+    if local_now.weekday() != 0 or local_now.hour != 9:
+        return
+
+    last_interaction = await get_last_interaction(user_id)
+    if last_interaction is None or now - last_interaction >= timedelta(days=3):
+        return
+    if await get_open_notice(user_id):
+        return
+
+    proposal = await create_target_proposal(user_id)
+    if not proposal:
+        return
+
+    from telegram import InlineKeyboardButton, InlineKeyboardMarkup
+
+    keyboard = InlineKeyboardMarkup([[
+        InlineKeyboardButton(
+            "✅ pakai target ini",
+            callback_data=f"target:{proposal['id']}:yes",
+        ),
+        InlineKeyboardButton(
+            "nanti saja",
+            callback_data=f"target:{proposal['id']}:no",
+        ),
+    ]])
+    await bot.send_message(
+        chat_id=user_id,
+        text=(
+            "📊 Evaluasi pola makan mingguan\n"
+            f"{proposal['reason']}\n"
+            f"Usulan target: {proposal['calories']} kcal · "
+            f"protein {proposal['protein_g']}g · karbo {proposal['carbs_g']}g · "
+            f"lemak {proposal['fat_g']}g.\n"
+            "Target hanya berubah kalau kamu menyetujui."
+        ),
+        reply_markup=keyboard,
+    )
+
+
+async def _check_monitored_user_weekly_review(bot, *, monitored_user_id: int) -> None:
+    if monitored_user_id <= 0:
+        return
+    user = await get_user(monitored_user_id)
+    await _run_weekly_target_review(
+        bot,
+        user_id=monitored_user_id,
+        monitored_user_id=monitored_user_id,
+        timezone_name=(user or {}).get("timezone") or "Asia/Jakarta",
+    )
 
 
 async def _check_reminders(bot, ai_service) -> None:
@@ -157,6 +309,41 @@ def start_scheduler(bot, ai_service) -> AsyncIOScheduler:
         max_instances=1,
     )
 
+    from config.settings import (
+        ADMIN_USER_ID,
+        INACTIVITY_CHECKIN_HOUR,
+        INACTIVITY_DAYS,
+        MONITORED_USER_ID,
+    )
+
+    # Evaluate hourly and act only at 09:00 in the monitored user's timezone.
+    scheduler.add_job(
+        _check_monitored_user_inactivity,
+        trigger=CronTrigger(minute=0),
+        kwargs={
+            "bot": bot,
+            "monitored_user_id": MONITORED_USER_ID,
+            "admin_user_id": ADMIN_USER_ID,
+            "days": INACTIVITY_DAYS,
+            "checkin_hour": INACTIVITY_CHECKIN_HOUR,
+        },
+        id="inactivity_checkin",
+        replace_existing=True,
+        max_instances=1,
+    )
+
+    scheduler.add_job(
+        _check_monitored_user_weekly_review,
+        trigger=CronTrigger(minute=0),
+        kwargs={
+            "bot": bot,
+            "monitored_user_id": MONITORED_USER_ID,
+        },
+        id="weekly_target_review",
+        replace_existing=True,
+        max_instances=1,
+    )
+
     # Activity reminder check — every minute at :30 seconds (offset to avoid overlap)
     scheduler.add_job(
         _check_activity_reminders,
@@ -177,4 +364,3 @@ def stop_scheduler() -> None:
     if scheduler.running:
         scheduler.shutdown(wait=False)
         logger.info("Scheduler stopped.")
-

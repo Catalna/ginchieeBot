@@ -21,7 +21,7 @@ async def record_interaction(user_id: int) -> None:
             last_interaction_at = now(),
             updated_at = now()
         """,
-        (user_id, user_id),
+        (user_id,),
     )
 
 
@@ -118,6 +118,8 @@ def decide_inactivity_action(
         return "none"
 
     if notice is None:
+        return "send_checkin"
+    if not notice.get("checkin_sent_at"):
         return "send_checkin"
     checkin_sent_at = notice.get("checkin_sent_at")
     if (

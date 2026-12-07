@@ -159,7 +159,7 @@ class PostgresIntegrationTests(unittest.TestCase):
             "users", "diet_profiles", "meal_schedules", "food_logs",
             "conversations", "user_activities", "schema_migrations",
             "user_preferences", "user_interactions", "inactivity_notices",
-            "confirmed_nutrition_targets",
+            "confirmed_nutrition_targets", "nutrition_target_proposals",
         }
         self.assertTrue(expected.issubset(names), f"missing tables: {sorted(expected - names)}")
 
