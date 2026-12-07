@@ -63,6 +63,7 @@ from services.nutrition_service import (
     get_today_food_logs,
     log_food_items,
     replace_food_log,
+    user_today,
 )
 from services.personality import strip_markdown_for_telegram
 from services.preference_service import get_preferences, set_preference
@@ -182,6 +183,7 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
         recent_food=await get_recent_food_logs(user_id, limit=6),
         pending_note=pending_note,
         preferences=await get_preferences(user_id),
+        tz_name=(await get_user(user_id) or {}).get("timezone"),
     )
 
     # A pending activity draft absorbs follow-up slot-filling messages.
@@ -213,7 +215,7 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
             # used to strand the user mid-flow. Extract dates/times locally so
             # slot filling never depends on the model remembering the draft.
             if draft.get("action") == ACTION_ADD_ACTIVITY:
-                merged = _fill_slots_locally(merged, text)
+                merged = _fill_slots_locally(merged, text, await user_today(user_id))
 
             if _draft_complete(merged):
                 context.user_data.pop(KEY_DRAFT, None)
@@ -421,6 +423,7 @@ async def _build_chat_context(user_id: int) -> dict:
         "nutrition_history": await get_nutrition_history(user_id, days=7),
         "adaptive_target": None,
         "preferences": await get_preferences(user_id),
+        "timezone": (user or {}).get("timezone"),
     }
 
 
@@ -685,10 +688,15 @@ def _extract_date(text: str, today: date) -> str | None:
     return None
 
 
-def _fill_slots_locally(draft: dict, text: str) -> dict:
-    """Fill empty date/time slots from the raw message without calling the model."""
+def _fill_slots_locally(draft: dict, text: str, today: date | None = None) -> dict:
+    """Fill empty date/time slots from the raw message without calling the model.
+
+    `today` must be the USER's local date. Callers pass `await user_today(id)`
+    because the machine clock is UTC on Hugging Face; the fallback exists only
+    for deterministic unit tests.
+    """
     slots = dict(draft.get("slots") or {})
-    today = _today_for_draft()
+    today = today or _today_for_draft()
 
     if not slots.get("time"):
         found = _extract_time(text)

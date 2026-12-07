@@ -7,6 +7,7 @@ Uses Gemini Vision to classify & process photos (food, event poster, general).
 import logging
 from datetime import datetime
 
+import pytz
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.ext import ContextTypes, MessageHandler, filters
 
@@ -61,6 +62,7 @@ async def _build_chat_context(user_id: int) -> dict:
         "schedules": schedules,
         "upcoming_activities": upcoming_activities,
         "nutrition_history": history,
+        "timezone": (user or {}).get("timezone"),
         "adaptive_target": adaptive,
     }
 
@@ -142,7 +144,9 @@ async def handle_photo(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
     # 2. ACTIVITY / POSTER CATEGORY
     if category == "ACTIVITY" and result.get("title"):
         title = result.get("title", "Kegiatan dari Foto")
-        activity_dt = result.get("activity_dt", datetime.now().isoformat())
+        user = await get_user(user_id)
+        now_local = datetime.now(pytz.timezone((user or {}).get("timezone") or "Asia/Jakarta"))
+        activity_dt = result.get("activity_dt", now_local.isoformat())
         desc = result.get("description", "")
         remind = result.get("remind_mins", 30)
 

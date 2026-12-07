@@ -74,6 +74,13 @@ class NewIntentTests(unittest.TestCase):
         self.assertIn("PLAN_WEEK", prompt)
         self.assertIn("SET_PREFERENCE", prompt)
 
+    def test_route_prompt_uses_user_timezone_label(self) -> None:
+        wib = build_route_prompt("besok", None, [], [], "", None, "Asia/Jakarta")
+        wit = build_route_prompt("besok", None, [], [], "", None, "Asia/Jayapura")
+        self.assertIn("WIB", wib)
+        self.assertIn("WIT", wit)
+        self.assertNotIn("WIB", wit)
+
 
 class ParseIntentTests(unittest.TestCase):
     def test_valid_chat(self) -> None:

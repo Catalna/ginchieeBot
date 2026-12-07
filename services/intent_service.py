@@ -124,8 +124,20 @@ class Intent:
 
 # ── Context for the router ───────────────────────────────────────────────────
 
-def _now_local() -> datetime:
-    return datetime.now(pytz.timezone(APP_TIMEZONE))
+def _tz_name(tz_name: Optional[str]) -> str:
+    return tz_name or APP_TIMEZONE
+
+
+def _tz_label(tz_name: str) -> str:
+    return {
+        "Asia/Jakarta": "WIB",
+        "Asia/Makassar": "WITA",
+        "Asia/Jayapura": "WIT",
+    }.get(tz_name, tz_name)
+
+
+def _now_local(tz_name: Optional[str] = None) -> datetime:
+    return datetime.now(pytz.timezone(_tz_name(tz_name)))
 
 
 def _route_context_block(
@@ -133,15 +145,17 @@ def _route_context_block(
     recent_activities: list,
     recent_food: list,
     preferences: Optional[dict] = None,
+    tz_name: Optional[str] = None,
 ) -> str:
     """Only the grounding facts the router needs to resolve references."""
     lines = []
-    now = _now_local()
+    zone = _tz_name(tz_name)
+    now = _now_local(zone)
     day = INDONESIAN_DAYS.get(now.strftime("%A"), now.strftime("%A"))
-    lines.append(f"Waktu sekarang: {day}, {now.strftime('%d %B %Y %H:%M')} WIB")
+    lines.append(f"Waktu sekarang: {day}, {now.strftime('%d %B %Y %H:%M')} {_tz_label(zone)}")
 
     # Ground relative dates ("besok", "lusa") so the router never has to guess.
-    tz = pytz.timezone(APP_TIMEZONE)
+    tz = pytz.timezone(zone)
     for offset in range(0, 8):
         future = tz.localize(now.replace(tzinfo=None) + timedelta(days=offset))
         label = INDONESIAN_DAYS.get(future.strftime("%A"), future.strftime("%A"))
@@ -191,10 +205,11 @@ def build_route_prompt(
     recent_food: list,
     pending_note: str = "",
     preferences: Optional[dict] = None,
+    tz_name: Optional[str] = None,
 ) -> str:
     """The routing prompt. One call, one JSON object back."""
     context_block = _route_context_block(
-        profile, recent_activities, recent_food, preferences
+        profile, recent_activities, recent_food, preferences, tz_name
     )
 
     pending_part = f"\n\n{pending_note}" if pending_note else ""
@@ -522,13 +537,14 @@ async def route_message(
     recent_food: list,
     pending_note: str = "",
     preferences: Optional[dict] = None,
+    tz_name: Optional[str] = None,
 ) -> Intent:
     """Route a message. Never raises: falls back to CHAT."""
     from services.ai_service import AIService  # noqa: F401  (typing clarity)
 
     prompt = build_route_prompt(
         message, profile, recent_activities, recent_food,
-        pending_note, preferences,
+        pending_note, preferences, tz_name,
     )
 
     try:

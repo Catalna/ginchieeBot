@@ -145,6 +145,17 @@ class FillSlotsTests(unittest.TestCase):
         self.assertEqual(draft["slots"]["time"], "09:00")
         self.assertEqual(draft["missing"], [])
 
+    def test_relative_days_use_the_supplied_local_today(self) -> None:
+        """On HF the machine clock is UTC; slot filling must use the user's date."""
+        draft = {
+            "slots": {"title": "rapat", "date": "", "time": ""},
+            "missing": ["date", "time"],
+        }
+        # 2026-12-07 03:00 WIB is still 2026-12-06 in UTC.
+        draft = _fill_slots_locally(draft, "besok jam 9 pagi", date(2026, 12, 7))
+        self.assertEqual(draft["slots"]["date"], "2026-12-08")
+        self.assertEqual(draft["slots"]["time"], "09:00")
+
     def test_never_uses_an_old_activity_title(self) -> None:
         """The extractor cannot invent a title, so old titles cannot leak."""
         draft = {

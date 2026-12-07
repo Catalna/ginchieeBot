@@ -17,7 +17,7 @@ from services.nutrition_service import (
     get_nutrition_history,
     get_today_food_logs,
 )
-from services.user_service import has_diet_profile, user_exists
+from services.user_service import get_user, has_diet_profile, user_exists
 
 logger = logging.getLogger(__name__)
 
@@ -73,7 +73,9 @@ async def today_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
     history = await get_nutrition_history(user_id, days=7)
     adaptive = await get_adaptive_target(user_id)
 
-    now = datetime.now(_TZ)
+    user = await get_user(user_id)
+    tz_name = (user or {}).get("timezone") or APP_TIMEZONE
+    now = datetime.now(pytz.timezone(tz_name))
     today_str = now.strftime("%A, %d %B %Y")
 
     if not progress:

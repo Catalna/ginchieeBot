@@ -408,13 +408,17 @@ def _build_context_block(context: dict) -> str:
     """Build a context string to prepend to user messages."""
     parts = []
 
-    now = datetime.now(pytz.timezone(APP_TIMEZONE))
+    tz_name = str(context.get("timezone") or APP_TIMEZONE)
+    now = datetime.now(pytz.timezone(tz_name))
     day_names = {
         "Monday": "Senin", "Tuesday": "Selasa", "Wednesday": "Rabu",
         "Thursday": "Kamis", "Friday": "Jumat", "Saturday": "Sabtu", "Sunday": "Minggu",
     }
     day_id = day_names.get(now.strftime("%A"), now.strftime("%A"))
-    parts.append(f"[Catatan pribadi - {day_id}, {now.strftime('%d %B %Y %H:%M')} WIB]")
+    tz_label = {
+        "Asia/Jakarta": "WIB", "Asia/Makassar": "WITA", "Asia/Jayapura": "WIT",
+    }.get(tz_name, tz_name)
+    parts.append(f"[Catatan pribadi - {day_id}, {now.strftime('%d %B %Y %H:%M')} {tz_label}]")
 
     if profile := context.get("profile"):
         parts.append(
