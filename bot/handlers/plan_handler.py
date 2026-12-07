@@ -23,6 +23,7 @@ from services.personality import strip_markdown_for_telegram
 logger = logging.getLogger(__name__)
 
 KEY_PLAN = "ginchiee_plan"
+KEY_EDIT = "ginchiee_edit_activity"
 PLAN_TTL_SECONDS = 15 * 60
 
 SLOT_LABELS = {"date": "tanggal", "time": "jam", "title": "judulnya"}
@@ -87,14 +88,17 @@ def build_repeat_preview(items: list[dict], dates: list[str]) -> str:
     """Show every generated day so nothing is saved behind the user's back."""
     from services.date_range import format_repeat_preview
 
-    lines = [f"📅 *dibuat {len(dates)} hari berturut-turut:*"]
+    from services.date_range import filter_dates_by_weekdays
+
+    lines = [f"📅 *jangka waktu: {len(dates)} hari*"]
     for item in items:
         if str(item.get("kind") or "activity").lower() == "note":
             continue
+        own_dates = filter_dates_by_weekdays(dates, list(item.get("weekdays") or []))
         lines.append(
             "• "
             + format_repeat_preview(
-                f"{item.get('title', '')} ({item.get('time', '')})", dates
+                f"{item.get('title', '')} ({item.get('time', '')})", own_dates
             )
         )
     return "\n".join(lines)
@@ -103,7 +107,7 @@ def build_repeat_preview(items: list[dict], dates: list[str]) -> str:
 def build_plan_keyboard(token: str) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup([[
         InlineKeyboardButton("✅ iya, simpan jadwalnya", callback_data=f"plan:{token}:yes"),
-        InlineKeyboardButton("❌ cukup di chat saja", callback_data=f"plan:{token}:no"),
+        InlineKeyboardButton("❌ batal", callback_data=f"plan:{token}:no"),
     ]])
 
 
@@ -232,6 +236,12 @@ async def handle_plan_answer(update, context, user_id: int, text: str) -> bool:
         value = text.strip()[:120]
     else:
         value = _extract_slot(text, slot, await _today_for(user_id))
+        if slot == "time" and value:
+            from services.date_range import extract_weekdays
+
+            weekdays = extract_weekdays(text)
+            if weekdays:
+                item["weekdays"] = weekdays
     if not value:
         await update.message.reply_text(
             f"aku belum nangkep {SLOT_LABELS.get(slot, slot)}-nya 😅 "
@@ -286,14 +296,12 @@ async def handle_plan_callback(update, context) -> None:
                 str(repeated.get("start_date")), int(repeated.get("days"))
             )
             summary = build_repeat_preview(plan.get("items") or [], dates) + "\n\n" + summary
-        await query.edit_message_text(
-            summary + "\n\n_oke, aku simpan sebagai rencana chat saja ya_",
-            parse_mode="Markdown",
-        )
+        await query.edit_message_text("oke, jadwalnya kubatalkan ya")
         return
 
     activities = 0
     meals = 0
+    saved_ids: list[int] = []
     repeated = plan.get("repeat")
     dates: list[str] = []
     if repeated:
@@ -319,22 +327,29 @@ async def handle_plan_callback(update, context) -> None:
             meals += 1
         elif kind == "activity":
             from services.activity_service import add_activity
+            from services.date_range import filter_dates_by_weekdays
 
-            for day in (dates or [str(item.get("date") or "")]):
+            item_dates = (
+                filter_dates_by_weekdays(dates, list(item.get("weekdays") or []))
+                if repeated else [str(item.get("date") or "")]
+            )
+            for day in item_dates:
                 if not day:
                     continue
                 when = f"{day}T{item.get('time')}:00"
-                await add_activity(
+                activity_id = await add_activity(
                     update.effective_user.id, title, when,
                     description=str(item.get("notes") or ""),
                 )
+                saved_ids.append(activity_id)
                 activities += 1
 
     await query.edit_message_text(
         plan_summary_text(plan)
-        + f"\n\n✅ *tersimpan:* {activities} kegiatan dan {meals} jadwal makan. "
-        + "Rencana tertulisnya tetap bisa kamu baca di atas ya 🌸",
+        + f"\n\n✅ *tersimpan di database:* {activities} kegiatan dan "
+        + f"{meals} jadwal makan. Tinggal ketuk ubah kalau mau diedit 🌸",
         parse_mode="Markdown",
+        reply_markup=build_edit_keyboard(saved_ids),
     )
 
 
@@ -352,5 +367,46 @@ def _meal_type_from_time(value: str) -> str:
     return "dinner"
 
 
+def build_edit_keyboard(activity_ids: list[int]) -> InlineKeyboardMarkup | None:
+    if not activity_ids:
+        return None
+    rows = []
+    for activity_id in activity_ids[:10]:
+        rows.append([
+            InlineKeyboardButton(
+                "✏️ ubah", callback_data=f"editact:{activity_id}"
+            ),
+            InlineKeyboardButton(
+                "🗑️ hapus", callback_data=f"del_activity:{activity_id}"
+            ),
+        ])
+    return InlineKeyboardMarkup(rows)
+
+
+async def handle_edit_callback(update, context) -> None:
+    """Start an edit flow for one saved activity."""
+    query = update.callback_query
+    if query is None:
+        return
+    await query.answer()
+    try:
+        activity_id = int((query.data or "").split(":", 1)[1])
+    except (ValueError, IndexError):
+        await query.edit_message_text("id-nya aneh, coba lagi ya")
+        return
+
+    context.user_data[KEY_EDIT] = {
+        "activity_id": activity_id,
+        "started_at": time.time(),
+    }
+    await query.edit_message_text(
+        "mau ubah jam atau tanggalnya? ketik misalnya 'jam 8 pagi' "
+        "atau 'besok jam 8'. ketik 'batal' kalau nggak jadi."
+    )
+
+
 def build_plan_handlers():
-    return [CallbackQueryHandler(handle_plan_callback, pattern=r"^plan:")]
+    return [
+        CallbackQueryHandler(handle_plan_callback, pattern=r"^plan:"),
+        CallbackQueryHandler(handle_edit_callback, pattern=r"^editact:"),
+    ]

@@ -12,6 +12,7 @@ from bot.handlers.plan_handler import (  # noqa: E402
     detail_needed,
     plan_summary_text,
 )
+from services.date_range import expand_dates  # noqa: E402
 
 
 class PlanHelpersTests(unittest.TestCase):
@@ -30,6 +31,27 @@ class PlanHelpersTests(unittest.TestCase):
 
     def test_title_is_asked_when_missing(self) -> None:
         self.assertEqual(detail_needed({"kind": "activity", "title": ""}), ["title", "date", "time"])
+
+    def test_repeat_preview_uses_each_items_own_days(self) -> None:
+        from bot.handlers.plan_handler import build_repeat_preview
+
+        preview = build_repeat_preview(
+            [
+                {"title": "meeting", "kind": "activity", "time": "19:00", "weekdays": [0, 2]},
+                {"title": "olahraga", "kind": "activity", "time": "07:00", "weekdays": []},
+            ],
+            expand_dates("2026-12-08", 7),
+        )
+        self.assertIn("meeting (19:00) — 2 hari (2026-12-09 s.d. 2026-12-14)", preview)
+        self.assertIn("olahraga (07:00) — 7 hari (2026-12-08 s.d. 2026-12-14)", preview)
+
+    def test_save_button_has_no_chat_only_option(self) -> None:
+        from bot.handlers.plan_handler import build_plan_keyboard
+
+        buttons = [b for row in build_plan_keyboard("abc").inline_keyboard for b in row]
+        labels = " ".join(str(b.text) for b in buttons)
+        self.assertNotIn("chat saja", labels)
+        self.assertIn("simpan", labels.lower())
 
     def test_repeat_preview_lists_all_dates(self) -> None:
         from bot.handlers.plan_handler import build_repeat_preview

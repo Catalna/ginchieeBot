@@ -21,13 +21,17 @@ import secrets
 import time
 from datetime import date, timedelta
 
+import pytz
+
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.ext import ContextTypes, MessageHandler, filters
 
 from services.activity_service import (
+    _tz_for,
     add_activity,
     delete_activity,
     find_activity_by_reference,
+    get_activity_by_id,
     format_activity_datetime,
     format_activity_for_user,
     get_all_user_activities,
@@ -69,7 +73,12 @@ from services.nutrition_service import (
 from services.date_range import detect_repeat
 from services.personality import strip_markdown_for_telegram
 from services.preference_service import get_preferences, set_preference
-from bot.handlers.plan_handler import KEY_PLAN, handle_plan_answer, start_plan
+from bot.handlers.plan_handler import (
+    KEY_EDIT,
+    KEY_PLAN,
+    handle_plan_answer,
+    start_plan,
+)
 from services.user_service import (
     get_diet_profile,
     get_meal_schedules,
@@ -158,6 +167,60 @@ def ranged_plan_from(text: str, intent: Intent, repeat: dict | None):
     )
 
 
+async def handle_edit_answer(update, context, user_id: int, text: str) -> bool:
+    """Apply a text answer to the activity being edited."""
+    from bot.handlers.plan_handler import build_edit_keyboard
+
+    state = context.user_data.get(KEY_EDIT)
+    if not state:
+        return False
+
+    if time.time() - state.get("started_at", 0) > DRAFT_TTL_SECONDS:
+        context.user_data.pop(KEY_EDIT, None)
+        await update.message.reply_text("waktunya habis, coba ketuk ubah lagi ya")
+        return True
+
+    if text.strip().lower() in ("batal", "cancel", "ga jadi", "gak jadi"):
+        context.user_data.pop(KEY_EDIT, None)
+        await update.message.reply_text("oke, nggak aku ubah")
+        return True
+
+    today = await user_today(user_id)
+    new_time = _extract_time(text)
+    new_date = _extract_date(text, today)
+    if not new_time and not new_date:
+        await update.message.reply_text(
+            "aku belum nangkep jam/tanggalnya. coba 'jam 8 pagi' atau 'besok jam 8' ya"
+        )
+        return True
+
+    activity_id = state["activity_id"]
+    existing = await get_activity_by_id(activity_id, user_id)
+    if not existing:
+        context.user_data.pop(KEY_EDIT, None)
+        await update.message.reply_text("kegiatannya nggak ketemu, mungkin sudah dihapus")
+        return True
+
+    local = existing["activity_dt"].astimezone(pytz.timezone(await _tz_for(user_id)))
+    date_part = new_date or local.date().isoformat()
+    time_part = new_time or local.strftime("%H:%M")
+    updated = await update_activity(
+        activity_id, user_id, activity_dt=f"{date_part}T{time_part}:00"
+    )
+    context.user_data.pop(KEY_EDIT, None)
+    if not updated:
+        await update.message.reply_text("gagal mengubahnya, coba lagi ya")
+        return True
+
+    await update.message.reply_text(
+        f"✅ oke, sudah aku ubah jadi "
+        f"{await format_activity_for_user(updated['activity_dt'], user_id)}",
+        parse_mode="Markdown",
+        reply_markup=build_edit_keyboard([activity_id]),
+    )
+    return True
+
+
 async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not update.effective_user or not update.message:
         return
@@ -189,6 +252,10 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
         )
     except Exception as exc:
         logger.debug("Failed to send typing action: %s", exc)
+
+    if KEY_EDIT in context.user_data:
+        if await handle_edit_answer(update, context, user_id, text):
+            return
 
     # A plan in progress owns the next text answer. It is checked BEFORE the
     # older single-activity draft so slot filling cannot leak between flows.

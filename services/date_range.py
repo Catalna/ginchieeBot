@@ -50,6 +50,37 @@ def expand_dates(start_iso: str, days: int) -> list[str]:
     return [(start + timedelta(days=offset)).isoformat() for offset in range(int(days))]
 
 
+_WEEKDAY_INDEX = {
+    "senin": 0, "selasa": 1, "rabu": 2, "kamis": 3,
+    "jumat": 4, "jum'at": 4, "sabtu": 5, "minggu": 6,
+}
+_WEEKDAY_RE = re.compile(
+    r"\b(senin|selasa|rabu|kamis|jumat|jum'at|sabtu|minggu)\b",
+    re.IGNORECASE,
+)
+
+
+def extract_weekdays(text: str) -> list[int]:
+    """Weekday numbers (Monday=0) mentioned in a free-text answer."""
+    days: set[int] = set()
+    for match in _WEEKDAY_RE.finditer(str(text or "")):
+        index = _WEEKDAY_INDEX.get(match.group(1).lower())
+        if index is not None:
+            days.add(index)
+    return sorted(days)
+
+
+def filter_dates_by_weekdays(dates: list[str], weekdays: list[int]) -> list[str]:
+    """Keep only dates falling on the selected weekdays."""
+    if not weekdays:
+        return list(dates)
+    wanted = set(weekdays)
+    return [
+        value for value in dates
+        if date.fromisoformat(str(value)[:10]).weekday() in wanted
+    ]
+
+
 def format_repeat_preview(title: str, dates: list[str]) -> str:
     """One compact line describing a repeated item."""
     return f"{title} — {len(dates)} hari ({dates[0]} s.d. {dates[-1]})"

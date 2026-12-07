@@ -7,7 +7,13 @@ import sys
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT_ROOT))
 
-from services.date_range import detect_repeat, expand_dates, format_repeat_preview  # noqa: E402
+from services.date_range import (  # noqa: E402
+    detect_repeat,
+    expand_dates,
+    extract_weekdays,
+    filter_dates_by_weekdays,
+    format_repeat_preview,
+)
 
 
 class DetectRepeatTests(unittest.TestCase):
@@ -33,6 +39,26 @@ class DetectRepeatTests(unittest.TestCase):
         for text in ("besok jam 10 meeting", "aku ada rapat senin", "jadwal seminggu"):
             with self.subTest(text=text):
                 self.assertIsNone(detect_repeat(text))
+
+
+class WeekdayFilterTests(unittest.TestCase):
+    def test_extracts_several_weekdays(self) -> None:
+        self.assertEqual(extract_weekdays("Hari Senin dan Rabu di jam 19.00"), [0, 2])
+        self.assertEqual(extract_weekdays("tiap Selasa, Kamis dan Sabtu"), [1, 3, 5])
+
+    def test_no_weekday_means_every_day(self) -> None:
+        self.assertEqual(extract_weekdays("jam 7.00"), [])
+
+    def test_filters_only_those_days_in_the_range(self) -> None:
+        dates = expand_dates("2026-12-08", 7)
+        self.assertEqual(
+            filter_dates_by_weekdays(dates, [0, 2]),
+            ["2026-12-09", "2026-12-14"],
+        )
+
+    def test_empty_weekdays_keeps_all(self) -> None:
+        dates = expand_dates("2026-12-08", 7)
+        self.assertEqual(filter_dates_by_weekdays(dates, []), dates)
 
 
 class RangedPlanTests(unittest.TestCase):
