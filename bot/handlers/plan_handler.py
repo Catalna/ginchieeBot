@@ -228,7 +228,7 @@ async def _advance(update, context, user_id: int, plan: dict) -> None:
     if repeated:
         preview = build_repeat_preview(items, dates) + "\n\n" + preview
     if not plan.get("save_schedule"):
-        context.user_data.pop(KEY_PLAN, None)
+        context.user_data[KEY_PLAN] = plan
         await update.message.reply_text(preview, parse_mode="Markdown")
         return
 
@@ -301,6 +301,10 @@ async def handle_plan_revision(
     plan = context.user_data.get(KEY_PLAN)
     if not plan or not ai_service or not hasattr(ai_service, "revise_plan"):
         return False
+    if time.time() - plan.get("started_at", 0) > PLAN_TTL_SECONDS:
+        context.user_data.pop(KEY_PLAN, None)
+        await update.message.reply_text("draf rencananya sudah kadaluarsa. mau kita mulai lagi?")
+        return True
 
     result = await ai_service.revise_plan(text, plan)
     status = result.get("status")
@@ -315,7 +319,9 @@ async def handle_plan_revision(
 
     revised = result["plan"]
     revised["user_id"] = user_id
-    revised["token"] = secrets.token_urlsafe(6)[:8]
+    revised["token"] = (
+        secrets.token_urlsafe(6)[:8] if revised.get("save_schedule") else ""
+    )
     context.user_data[KEY_PLAN] = revised
 
     dates: list[str] = []
@@ -349,8 +355,6 @@ async def handle_plan_revision(
             else None
         ),
     )
-    if not revised.get("save_schedule"):
-        context.user_data.pop(KEY_PLAN, None)
     return True
 
 
@@ -395,46 +399,80 @@ async def handle_plan_callback(update, context) -> None:
         await query.edit_message_text("konfirmasinya sudah kadaluarsa. mau kita buat lagi?")
         return
 
-    context.user_data.pop(KEY_PLAN, None)
-    if decision != "yes":
-        summary = plan_summary_text(plan)
-        repeated = plan.get("repeat")
-        if repeated:
-            from services.date_range import expand_dates
+    if not plan.get("save_schedule"):
+        await query.edit_message_text(
+            "Ini rencana tertulis saja ya—tidak ada jadwal yang disimpan."
+        )
+        return
 
-            dates = expand_dates(
-                str(repeated.get("start_date")), int(repeated.get("days"))
-            )
-            summary = build_repeat_preview(plan.get("items") or [], dates) + "\n\n" + summary
+    if decision != "yes":
+        context.user_data.pop(KEY_PLAN, None)
         await query.edit_message_text("oke, jadwalnya kubatalkan ya")
         return
 
-    activities = 0
-    meals = 0
-    saved_ids: list[int] = []
     repeated = plan.get("repeat")
     dates: list[str] = []
     if repeated:
         from services.date_range import expand_dates
 
-        dates = expand_dates(
-            str(repeated.get("start_date")), int(repeated.get("days"))
-        )
+        try:
+            days = int(repeated.get("days") or 0)
+            start_date = str(repeated.get("start_date") or "")
+            if not 2 <= days <= 30:
+                raise ValueError("invalid repeat duration")
+            dates = expand_dates(start_date, days)
+        except (TypeError, ValueError):
+            await query.edit_message_text(
+                "Rentang tanggalnya belum valid. Kirim koreksi dulu ya—belum ada yang disimpan."
+            )
+            return
+    else:
+        dates = sorted({
+            str(item.get("date"))
+            for item in plan.get("items") or []
+            if item.get("date")
+        })
 
-    for item in plan.get("items") or []:
-        kind = str(item.get("kind") or "activity").lower()
+    items, errors = validate_plan_items(plan.get("items") or [], dates)
+    missing_details = [
+        (str(item.get("title") or "rencana"), detail_needed(item, bool(repeated)))
+        for item in items
+        if any(
+            not _slot_value(item, slot)
+            for slot in detail_needed(item, bool(repeated))
+        )
+    ]
+    if errors or missing_details:
+        await query.edit_message_text(
+            "Ada detail tanggal atau jam yang belum valid. Kirim koreksinya dulu ya—belum ada yang disimpan."
+        )
+        return
+
+    # Consume the one-shot approval before the first external write, so a
+    # duplicate callback cannot replay a partially completed plan.
+    context.user_data.pop(KEY_PLAN, None)
+    activities = 0
+    meals = 0
+    saved_ids: list[int] = []
+    saved_items: list[str] = []
+    failed_items: list[str] = []
+
+    for item in items:
+        kind = str(item.get("kind") or "").lower()
         title = str(item.get("title") or "").strip()
-        if not title:
-            continue
         if kind == "meal":
             from services.user_service import set_meal_schedule
 
             meal_type = _meal_type_from_time(str(item.get("time") or ""))
-            await set_meal_schedule(
-                update.effective_user.id, meal_type,
-                str(item.get("time") or "07:00"), True,
-            )
-            meals += 1
+            try:
+                await set_meal_schedule(
+                    user_id, meal_type, str(item["time"]), True,
+                )
+                meals += 1
+                saved_items.append(f"{title} (jam {item['time']})")
+            except Exception:
+                logger.exception("Failed to persist planned meal %r for user %s", title, user_id)
+                failed_items.append(title)
         elif kind == "activity":
             from services.activity_service import add_activity
             from services.date_range import filter_dates_by_weekdays
@@ -446,18 +484,38 @@ async def handle_plan_callback(update, context) -> None:
             for day in item_dates:
                 if not day:
                     continue
-                when = f"{day}T{item.get('time')}:00"
-                activity_id = await add_activity(
-                    update.effective_user.id, title, when,
-                    description=str(item.get("notes") or ""),
-                )
-                saved_ids.append(activity_id)
-                activities += 1
+                try:
+                    when = f"{day}T{item['time']}:00"
+                    activity_id = await add_activity(
+                        user_id, title, when,
+                        description=str(item.get("notes") or ""),
+                    )
+                    saved_ids.append(activity_id)
+                    activities += 1
+                    saved_items.append(f"{title} ({day})")
+                except Exception:
+                    logger.exception(
+                        "Failed to persist planned activity %r on %s for user %s",
+                        title, day, user_id,
+                    )
+                    failed_items.append(f"{title} ({day})")
+
+    if failed_items:
+        success_text = ", ".join(dict.fromkeys(saved_items)) or "belum ada"
+        failure_text = ", ".join(dict.fromkeys(failed_items))
+        result_text = (
+            f"⚠️ Hasilnya sebagian ya. Berhasil disimpan: {success_text} "
+            f"({activities} kegiatan dan {meals} jadwal makan). "
+            f"Gagal disimpan: {failure_text}. Cek lagi ya sebelum kita coba ulang."
+        )
+    else:
+        result_text = (
+            f"✅ *tersimpan di database:* {activities} kegiatan dan "
+            f"{meals} jadwal makan. Tinggal ketuk ubah kalau mau diedit 🌸"
+        )
 
     await query.edit_message_text(
-        plan_summary_text(plan)
-        + f"\n\n✅ *tersimpan di database:* {activities} kegiatan dan "
-        + f"{meals} jadwal makan. Tinggal ketuk ubah kalau mau diedit 🌸",
+        plan_summary_text(plan) + "\n\n" + result_text,
         parse_mode="Markdown",
         reply_markup=build_edit_keyboard(saved_ids),
     )

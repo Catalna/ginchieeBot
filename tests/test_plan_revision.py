@@ -76,6 +76,7 @@ class PlanRevisionFlowTests(unittest.IsolatedAsyncioTestCase):
             "revision": 2,
             "token": "old-token",
             "user_id": 123,
+            "started_at": 1e12,
             "save_schedule": True,
             "items": [{
                 "title": "jogging",
@@ -111,6 +112,47 @@ class PlanRevisionFlowTests(unittest.IsolatedAsyncioTestCase):
         buttons = update.message.sent[-1][1]["reply_markup"].inline_keyboard[0]
         self.assertIn(":3:yes", buttons[0].callback_data)
 
+    async def test_written_only_revision_keeps_latest_draft_editable(self):
+        handler = plan_module.handle_plan_revision
+        update = SimpleNamespace(message=type("Message", (), {
+            "reply_text": AsyncMock(),
+        })())
+        original = {
+            "revision": 1,
+            "token": "",
+            "user_id": 123,
+            "save_schedule": False,
+            "started_at": 1e12,
+            "items": [{
+                "title": "jogging",
+                "kind": "activity",
+                "date": "2026-12-10",
+                "time": "07:00",
+            }],
+        }
+        context = SimpleNamespace(user_data={plan_module.KEY_PLAN: original})
+        ai = SimpleNamespace(revise_plan=AsyncMock(return_value={
+            "status": "updated",
+            "plan": {
+                **original,
+                "revision": 2,
+                "items": [{
+                    "title": "jogging",
+                    "kind": "activity",
+                    "date": "2026-12-10",
+                    "time": "18:00",
+                }],
+            },
+            "question": "",
+        }))
+
+        handled = await handler(update, context, 123, "ubah jogging ke sore", ai)
+
+        self.assertTrue(handled)
+        self.assertEqual(context.user_data[plan_module.KEY_PLAN]["revision"], 2)
+        self.assertEqual(context.user_data[plan_module.KEY_PLAN]["items"][0]["time"], "18:00")
+        self.assertFalse(context.user_data[plan_module.KEY_PLAN]["save_schedule"])
+
     async def test_old_revision_callback_is_rejected_without_execution(self):
         class Query:
             data = "plan:old-token:2:yes"
@@ -144,6 +186,119 @@ class PlanRevisionFlowTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(query.edited)
         self.assertIn("kadaluarsa", query.edited[-1].lower())
         self.assertIn(plan_module.KEY_PLAN, context.user_data)
+
+    async def test_written_only_plan_callback_cannot_persist_items(self):
+        from unittest.mock import patch
+        import services.activity_service as activity_service
+        import services.user_service as user_service
+
+        query = _PlanQuery("plan:token:1:yes")
+        update = SimpleNamespace(
+            callback_query=query,
+            effective_user=SimpleNamespace(id=123),
+        )
+        context = SimpleNamespace(user_data={
+            plan_module.KEY_PLAN: {
+                "token": "token",
+                "revision": 1,
+                "user_id": 123,
+                "save_schedule": False,
+                "items": [{
+                    "title": "jogging",
+                    "kind": "activity",
+                    "date": "2026-12-10",
+                    "time": "07:00",
+                }],
+            },
+        })
+        with patch.object(activity_service, "add_activity", new_callable=AsyncMock) as add, \
+             patch.object(user_service, "set_meal_schedule", new_callable=AsyncMock) as meal:
+            await plan_module.handle_plan_callback(update, context)
+
+        add.assert_not_awaited()
+        meal.assert_not_awaited()
+
+    async def test_invalid_latest_plan_is_not_persisted(self):
+        from unittest.mock import patch
+        import services.activity_service as activity_service
+        import services.user_service as user_service
+
+        query = _PlanQuery("plan:token:1:yes")
+        update = SimpleNamespace(
+            callback_query=query,
+            effective_user=SimpleNamespace(id=123),
+        )
+        context = SimpleNamespace(user_data={
+            plan_module.KEY_PLAN: {
+                "token": "token",
+                "revision": 1,
+                "user_id": 123,
+                "save_schedule": True,
+                "items": [{
+                    "title": "jogging",
+                    "kind": "activity",
+                    "date": "2026-12-10",
+                    "time": "27:75",
+                }],
+            },
+        })
+        with patch.object(activity_service, "add_activity", new_callable=AsyncMock) as add, \
+             patch.object(user_service, "set_meal_schedule", new_callable=AsyncMock) as meal:
+            await plan_module.handle_plan_callback(update, context)
+
+        add.assert_not_awaited()
+        meal.assert_not_awaited()
+        self.assertIn(plan_module.KEY_PLAN, context.user_data)
+        self.assertIn("belum valid", query.edited[-1].lower())
+
+    async def test_partial_plan_execution_reports_failed_item(self):
+        from unittest.mock import patch
+        import services.activity_service as activity_service
+        import services.user_service as user_service
+
+        query = _PlanQuery("plan:token:1:yes")
+        update = SimpleNamespace(
+            callback_query=query,
+            effective_user=SimpleNamespace(id=123),
+        )
+        context = SimpleNamespace(user_data={
+            plan_module.KEY_PLAN: {
+                "token": "token",
+                "revision": 1,
+                "user_id": 123,
+                "save_schedule": True,
+                "items": [
+                    {"title": "lari", "kind": "activity", "date": "2026-12-10", "time": "07:00"},
+                    {"title": "yoga", "kind": "activity", "date": "2026-12-11", "time": "18:00"},
+                ],
+            },
+        })
+        with patch.object(
+            activity_service,
+            "add_activity",
+            new_callable=AsyncMock,
+            side_effect=[RuntimeError("temporary failure"), 55],
+        ), patch.object(user_service, "set_meal_schedule", new_callable=AsyncMock):
+            await plan_module.handle_plan_callback(update, context)
+
+        self.assertTrue(query.edited)
+        self.assertIn("yoga", query.edited[-1])
+        self.assertIn("lari", query.edited[-1])
+        self.assertIn("gagal", query.edited[-1].lower())
+
+
+class _PlanQuery:
+    def __init__(self, data):
+        self.data = data
+        self.edited = []
+        self.markups = []
+
+    async def answer(self):
+        pass
+
+    async def edit_message_text(self, text, **kwargs):
+        self.edited.append(text)
+        self.markups.append(kwargs.get("reply_markup"))
 
 
 if __name__ == "__main__":

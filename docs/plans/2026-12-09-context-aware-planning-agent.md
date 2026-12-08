@@ -227,28 +227,28 @@ Commit: `git add services/ai_service.py bot/handlers/message_handler.py bot/hand
 - Modify: `bot/handlers/plan_handler.py`
 - Test: `tests/test_plan_handler.py`, `tests/test_plan_integration.py`
 
-- [ ] **Step 1: Add execution boundary tests**
+- [x] **Step 1: Add execution boundary tests**
 
 Add tests proving: written-only plans never call `set_meal_schedule` or `add_activity`; a schedule-request plan does not call them before callback confirmation; the latest valid callback calls only the expected service(s); invalid/out-of-range plan items and stale/duplicate callback tokens call no persistence service.
 
-- [ ] **Step 2: Run focused tests and verify the new cases fail**
+- [x] **Step 2: Run focused tests and verify the new cases fail**
 
 Run: `.\.venv\Scripts\python.exe -m unittest tests.test_plan_handler tests.test_plan_integration -v`
 Expected: the written-only and latest-version execution tests fail before the execution boundary is implemented.
 
-- [ ] **Step 3: Revalidate and execute only the confirmed plan**
+- [x] **Step 3: Revalidate and execute only the confirmed plan**
 
 In `handle_plan_callback()`, before the first service call, re-run `validate_plan_items()` with the plan’s resolved dates and verify `save_schedule is True`. Use the existing `set_meal_schedule()` and `add_activity()` functions only for validated items included in the active plan. For written-only drafts, never expose a save callback. Keep cancellation side-effect free.
 
-- [ ] **Step 4: Keep written-only plans side-effect free**
+- [x] **Step 4: Keep written-only plans side-effect free**
 
-When `save_schedule` is false, return the written plan in the message flow, clear active plan state, and expose no persistence callback. Test that state is cleared and neither schedule nor activity services are called.
+When `save_schedule` is false, return the written plan without a persistence callback or service calls. Keep the short-lived draft available for natural-language corrections, then expire it using the existing plan TTL; no correction should create or imply a save request.
 
-- [ ] **Step 5: Report actual partial success**
+- [x] **Step 5: Report actual partial success**
 
 Wrap each confirmed item write so a failure is recorded with that item; continue only where safe. Return a truthful summary listing successful and failed items separately. Do not show “saved” for a failed item. Consume the callback token before execution so repeated callbacks cannot duplicate schedule/activity entries.
 
-- [ ] **Step 6: Run focused and full regression suites**
+- [x] **Step 6: Run focused and full regression suites**
 
 Run: `.\.venv\Scripts\python.exe -m unittest tests.test_date_range tests.test_intent_router tests.test_planning_service tests.test_plan_handler tests.test_plan_integration -v`
 Then run: `.\.venv\Scripts\python.exe -m unittest discover -s tests`
