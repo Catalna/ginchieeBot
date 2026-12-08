@@ -39,7 +39,7 @@ GEMINI_MODEL: str = os.getenv("GEMINI_MODEL", "gemini-flash-lite-latest")
 # over-long replies; these bias the model toward short, warm, chatty output.
 AI_TEMPERATURE: float = float(os.getenv("AI_TEMPERATURE", "0.95"))
 AI_TOP_P: float = float(os.getenv("AI_TOP_P", "0.95"))
-AI_MAX_OUTPUT_TOKENS: int = int(os.getenv("AI_MAX_OUTPUT_TOKENS", "220"))
+AI_MAX_OUTPUT_TOKENS: int = int(os.getenv("AI_MAX_OUTPUT_TOKENS", "420"))
 AI_MAX_RETRIES: int = int(os.getenv("AI_MAX_RETRIES", "1"))
 
 # ── Database ──────────────────────────────────────────────────────────────────

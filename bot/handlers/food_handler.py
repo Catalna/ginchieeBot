@@ -19,6 +19,8 @@ from services.personality import strip_markdown_for_telegram
 from services.user_service import has_diet_profile, user_exists
 from services.target_service import get_active_target
 
+FOOD_SUCCESS_OPENING = "Yess, udah aku catat yaa! 🍽️"
+
 logger = logging.getLogger(__name__)
 
 
@@ -80,7 +82,7 @@ async def log_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
         nutrition_history=history,
     )
 
-    summary_lines = ["✅ *oke, aku catat ya!*"]
+    summary_lines = [FOOD_SUCCESS_OPENING, ""]
     total_cal = 0
     total_prot = 0
     for item in logged_items:

@@ -26,6 +26,8 @@ from services.user_service import (
 
 logger = logging.getLogger(__name__)
 
+SCHEDULE_PROMPT = "Mau atur jadwal makan yang mana nih? ⏰"
+
 # States
 SELECT_MEAL, SET_TIME = range(2)
 
@@ -57,7 +59,7 @@ async def schedule_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -
     ])
 
     await update.message.reply_text(
-        "⏰ *Atur Jadwal Makan*\n\nMau atur jadwal yang mana?",
+        f"⏰ *Atur Jadwal Makan*\n\n{SCHEDULE_PROMPT}",
         parse_mode="Markdown",
         reply_markup=keyboard,
     )
@@ -78,7 +80,7 @@ async def select_meal(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int
 
     await query.edit_message_text(
         f"⏰ *{meal_label}*\n\n"
-        f"Jam berapa? Ketik dalam format *HH:MM*\n"
+        f"Jam berapa enaknya? Ketik dalam format *HH:MM* yaa\n"
         f"Contoh: `07:30` atau `12:00`",
         parse_mode="Markdown",
     )

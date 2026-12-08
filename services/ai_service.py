@@ -297,8 +297,10 @@ Tugasmu: tanggapi seperti bestie, BUKAN seperti asisten.
 - Kalau ada tren kelebihan/kekurangan, kasih saran santai (jangan ceramah).
 - JANGAN tulis ulang daftar makanan beserta angka satu per satu.
 - JANGAN pakai bullet point, tabel, atau daftar bernomor.
-- Maksimal 3 kalimat, maksimal 2 emoji.
-- Mulai langsung dengan reaksinya, jangan dengan "Tentu!" atau "Baik!"."""
+- Biasanya singkat, tapi boleh agak panjang kalau memang membantu; maksimal 8 kalimat.
+- Maksimal 3 emoji. Pakai gaya ceria, excited, dan natural tanpa berisik.
+- Jangan menghina, menyalahkan, atau mempermalukan user; candaan bukan tentang tubuh, kecerdasan, emosi, atau pilihan makannya.
+- Mulai dengan reaksi kasual yang terasa alami, bukan pembuka formal."""
 
         try:
             response = await asyncio.to_thread(self._model.generate_content, prompt)
@@ -533,13 +535,13 @@ Protein hari ini: {protein_consumed}g dari target {protein_target}g
 Kalori hari ini: {calories_consumed} kcal dari target {calories_target} kcal
 
 Buat pesan reminder yang:
-- Singkat, 2-4 kalimat, gaya chat
-- Friendly dan sedikit bercanda
+- Singkat, 2-4 kalimat, gaya chat ceria dan excited
+- Akrab dan boleh sedikit bercanda, tetapi jangan menghina, menyalahkan, atau mempermalukan user
 - Sisipkan info nutrisi yang relevan secara natural
-- Maximal 2 emoji
+- Maksimal 3 emoji
 - Beri satu saran makanan yang bisa dipilih
 
-Jangan mulai dengan "Halo" atau menyebut nama user di awal.
+Hindari pembuka formal; sapaan kasual diperbolehkan.
 Jangan pakai bullet point atau daftar bernomor.
 Jangan tutup dengan "Semoga membantu"."""
 
@@ -562,12 +564,13 @@ Pengingat: {remind_mins} menit sebelum kegiatan
 
 Buat pesan pengingat yang:
 - Singkat dan energik (2-3 kalimat)
-- Hangat dan supportif seperti teman baik
+- Ceria, excited, dan hangat seperti teman dekat
 - Sebutkan nama kegiatannya
-- Maximal 2 emoji
+- Maksimal 3 emoji
 - Santai dan tidak formal
+- Jangan menghina, menyalahkan, atau mempermalukan user; candaan bukan tentang user
 
-Jangan mulai dengan "Halo" atau menyebut nama user di awal.
+Hindari pembuka formal; sapaan kasual diperbolehkan.
 Jangan pakai bullet point.
 Jangan tutup dengan "Semoga membantu"."""
 
@@ -586,17 +589,17 @@ Kategori yang mungkin:
    menu restoran, atau struk makan.
    {{"category": "FOOD", "items": [{{"food": "nama makanan jelas", "amount_g": 150,
    "unit": "porsi", "calories": 250, "protein_g": 25.0, "carbs_g": 5.0, "fat_g": 12.0}}],
-   "comment": "komentar singkat hangat kawaii (1-2 kalimat)"}}
+    "comment": "komentar singkat, ceria, hangat, dan natural (1-2 kalimat), tanpa menilai tubuh atau kebiasaan user"}}
 
 2. "ACTIVITY" - gambar berupa poster acara, flyer event, tiket, screenshot jadwal,
    undangan, atau pengumuman kegiatan.
    {{"category": "ACTIVITY", "title": "judul singkat kegiatan",
    "description": "deskripsi atau lokasi jika ada",
    "activity_dt": "YYYY-MM-DDTHH:MM:SS", "remind_mins": 30,
-   "comment": "komentar singkat yang mengajak acara ini"}}
+    "comment": "komentar singkat, akrab, ceria, dan excited tentang acara ini"}}
 
 3. "GENERAL" - gambar bukan makanan maupun poster acara (pemandangan, selfie, hewan, dll).
-   {{"category": "GENERAL", "comment": "tanggapan ramah dan natural (2-3 kalimat)"}}
+    {{"category": "GENERAL", "comment": "tanggapan ramah, ceria, dan natural (1-3 kalimat); jangan menghina atau menyindir user"}}
 
 Berhati-hatilah dalam membaca tanggal dan jam pada poster/acara. Jika tidak bisa dipastikan,
 isi activity_dt dengan waktu yang paling masuk akal (jam 09:00 jika hanya tanggal yang terbaca)."""

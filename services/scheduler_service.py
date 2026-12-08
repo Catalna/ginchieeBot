@@ -26,6 +26,11 @@ from services.user_service import get_all_active_schedules, get_user
 
 logger = logging.getLogger(__name__)
 
+CHECKIN_MESSAGE = (
+    "Haii, aku cuma mau cek kamu baik-baik ajaa 💛 "
+    "Kalau sempat, kabarin aku yaa!"
+)
+
 _scheduler: AsyncIOScheduler | None = None
 
 #: In-memory guard so a meal reminder is sent at most once per user/meal/day,
@@ -78,7 +83,7 @@ async def _run_inactivity_check(
         ]])
         await bot.send_message(
             chat_id=user_id,
-            text="Hai, aku cuma mau memastikan kamu baik-baik saja. Kalau sempat, kabari aku ya 💛",
+            text=CHECKIN_MESSAGE,
             reply_markup=keyboard,
         )
         await mark_checkin_sent(notice["id"], now)

@@ -4,6 +4,12 @@ from unittest.mock import AsyncMock
 
 
 class InactivitySchedulerTests(unittest.IsolatedAsyncioTestCase):
+    def test_checkin_message_is_warm_and_not_diet_framed(self):
+        from services.scheduler_service import CHECKIN_MESSAGE
+
+        self.assertIn("baik-baik ajaa", CHECKIN_MESSAGE)
+        self.assertNotIn("diet", CHECKIN_MESSAGE.lower())
+
     async def test_send_checkin_has_no_diet_framing(self):
         from services.scheduler_service import _run_inactivity_check
 
@@ -29,7 +35,7 @@ class InactivitySchedulerTests(unittest.IsolatedAsyncioTestCase):
         kwargs = bot.send_message.await_args.kwargs
         text = kwargs["chat_id"], kwargs["text"]
         rendered = kwargs["text"]
-        self.assertIn("baik-baik saja", rendered)
+        self.assertIn("baik-baik ajaa", rendered)
         self.assertNotIn("kalori", rendered.lower())
         self.assertNotIn("diet", rendered.lower())
         self.assertEqual(text[0], 6668307937)

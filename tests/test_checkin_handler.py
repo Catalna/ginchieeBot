@@ -39,7 +39,7 @@ class CheckinHandlerTests(unittest.IsolatedAsyncioTestCase):
 
         query.answer.assert_awaited_once()
         text = query.edit_message_text.await_args.args[0]
-        self.assertIn("baik-baik saja", text)
+        self.assertIn("baik-baik ajaa", text)
         self.assertNotIn("kalori", text.lower())
         self.assertNotIn("target", text.lower())
         resolve.assert_awaited_once_with(6668307937)

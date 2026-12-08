@@ -18,10 +18,10 @@ async def handle_checkin_callback(update, context: ContextTypes.DEFAULT_TYPE) ->
         return
 
     if query.data == "checkin:ok":
-        await query.edit_message_text("Senang dengar kamu baik-baik saja ✨")
+        await query.edit_message_text("Yess, lega dengernya kamu baik-baik ajaa! ✨")
     elif query.data == "checkin:help":
         await query.edit_message_text(
-            "Beri tahu aku apa bantuan yang kamu perlukan, ya."
+            "Aku di sini yaa 💛 Cerita aja, bantuan apa yang kamu butuhin?"
         )
         if ADMIN_USER_ID > 0:
             await context.bot.send_message(
