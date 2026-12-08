@@ -1,0 +1,81 @@
+"""Deterministic validation for model-generated multi-day plan drafts."""
+
+from datetime import date
+import re
+
+ALLOWED_KINDS = {"meal", "activity", "note"}
+ALLOWED_PROPOSED_FIELDS = {"date", "time", "notes"}
+_TIME_RE = re.compile(r"^(\d{2}):(\d{2})$")
+
+
+def validate_plan_items(
+    items: list[dict], dates: list[str] | None = None
+) -> tuple[list[dict], list[str]]:
+    """Normalize safe plan fields and return stable validation error codes."""
+    if not isinstance(items, list):
+        return [], ["invalid_item"]
+
+    allowed_dates = set(dates or [])
+    cleaned: list[dict] = []
+    errors: list[str] = []
+
+    for item in items:
+        if not isinstance(item, dict):
+            if "invalid_item" not in errors:
+                errors.append("invalid_item")
+            continue
+
+        title = str(item.get("title") or "").strip()[:120]
+        kind = str(item.get("kind") or "activity").strip().lower()
+        if not title or kind not in ALLOWED_KINDS:
+            if "invalid_item" not in errors:
+                errors.append("invalid_item")
+            continue
+
+        item_date = str(item.get("date") or "").strip()
+        if item_date:
+            try:
+                parsed_date = date.fromisoformat(item_date)
+                item_date = parsed_date.isoformat()
+            except ValueError:
+                item_date = ""
+                if "invalid_date" not in errors:
+                    errors.append("invalid_date")
+            if item_date and allowed_dates and item_date not in allowed_dates:
+                if "date_out_of_range" not in errors:
+                    errors.append("date_out_of_range")
+
+        item_time = str(item.get("time") or "").strip()
+        if item_time:
+            match = _TIME_RE.fullmatch(item_time)
+            if not match or int(match.group(1)) > 23 or int(match.group(2)) > 59:
+                item_time = ""
+                if "invalid_time" not in errors:
+                    errors.append("invalid_time")
+
+        proposed_raw = item.get("proposed_fields")
+        proposed = (
+            list(dict.fromkeys(
+                field for field in proposed_raw
+                if isinstance(field, str) and field in ALLOWED_PROPOSED_FIELDS
+            ))
+            if isinstance(proposed_raw, list)
+            else []
+        )
+        normalized_item = {
+            "title": title,
+            "kind": kind,
+            "date": item_date,
+            "time": item_time,
+            "notes": str(item.get("notes") or "").strip(),
+            "proposed_fields": proposed,
+        }
+        raw_weekdays = item.get("weekdays")
+        if isinstance(raw_weekdays, list):
+            normalized_item["weekdays"] = sorted({
+                int(day) for day in raw_weekdays
+                if isinstance(day, int) and not isinstance(day, bool) and 0 <= day <= 6
+            })
+        cleaned.append(normalized_item)
+
+    return cleaned, errors

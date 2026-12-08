@@ -99,6 +99,7 @@ class RangedPlanIntegrationTests(unittest.TestCase):
                 action=ACTION_PLAN_WEEK,
                 slots={
                     "plan_text": "meeting dan olahraga selama seminggu",
+                    "save_schedule": True,
                     "items": [
                         {"title": "meeting", "kind": "activity", "date": "", "time": "", "notes": ""},
                         {"title": "olahraga", "kind": "activity", "date": "", "time": "", "notes": ""},

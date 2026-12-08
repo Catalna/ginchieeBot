@@ -81,9 +81,37 @@ class PlanHelpersTests(unittest.TestCase):
         self.assertNotIn("sudah tersimpan", text.lower())
 
     def test_preview_asks_for_confirmation(self) -> None:
-        preview = build_plan_preview({"plan_text": "Rencana singkat", "items": []})
+        preview = build_plan_preview({
+            "plan_text": "Rencana singkat",
+            "save_schedule": True,
+            "items": [],
+        })
         self.assertIn("konfirmasi", preview.lower())
         self.assertIn("Rencana singkat", preview)
+
+    def test_proposed_values_are_labeled_as_suggestions(self) -> None:
+        preview = build_plan_preview({
+            "plan_text": "Rencana jogging",
+            "items": [{
+                "title": "jogging",
+                "kind": "activity",
+                "date": "2026-12-10",
+                "time": "07:00",
+                "proposed_fields": ["time"],
+            }],
+        })
+        self.assertIn("07:00", preview)
+        self.assertIn("usulan", preview.lower())
+        self.assertIn("Gin", preview)
+
+    def test_written_only_preview_does_not_ask_to_save(self) -> None:
+        preview = build_plan_preview({
+            "plan_text": "Menu dan jogging",
+            "save_schedule": False,
+            "items": [],
+        })
+        self.assertIn("belum aku simpan", preview.lower())
+        self.assertNotIn("konfirmasi dulu", preview.lower())
 
     def test_done_items_marked(self) -> None:
         plan = {

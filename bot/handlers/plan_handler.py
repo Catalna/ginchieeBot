@@ -19,6 +19,7 @@ from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.ext import CallbackQueryHandler, ContextTypes
 
 from services.personality import strip_markdown_for_telegram
+from services.planning_service import validate_plan_items
 
 logger = logging.getLogger(__name__)
 
@@ -67,9 +68,15 @@ def plan_summary_text(plan: dict) -> str:
             label = KIND_LABELS.get(str(item.get("kind")), "item")
             detail = []
             if item.get("date"):
-                detail.append(str(item["date"]))
+                date_text = str(item["date"])
+                if "date" in item.get("proposed_fields", []):
+                    date_text += " (usulan Ginchiee)"
+                detail.append(date_text)
             if item.get("time"):
-                detail.append(str(item["time"]))
+                time_text = f"jam {item['time']}"
+                if "time" in item.get("proposed_fields", []):
+                    time_text += " (usulan Ginchiee)"
+                detail.append(time_text)
             suffix = f" ({', '.join(detail)})" if detail else ""
             lines.append(f"{index}. {strip_markdown_for_telegram(str(item.get('title', '')))} — {label}{suffix}")
     return "\n".join(lines)
@@ -77,10 +84,14 @@ def plan_summary_text(plan: dict) -> str:
 
 def build_plan_preview(plan: dict) -> str:
     """Confirmation prompt shown after every detail has been collected."""
+    if not plan.get("save_schedule", False):
+        return (
+            plan_summary_text(plan)
+            + "\n\nIni rencana tertulis dulu ya—belum aku simpan sebagai jadwal atau reminder."
+        )
     return (
         plan_summary_text(plan)
-        + "\n\nini rencana tertulisnya. mau aku SIMPAN juga jadwal/jamnya "
-        + "biar aku ingatkan? konfirmasi dulu ya~"
+        + "\n\nKalau detailnya sudah pas, konfirmasi ya—baru aku simpan jadwal/remindernya."
     )
 
 
@@ -148,6 +159,7 @@ async def start_plan(
         "started_at": time.time(),
         "token": "",
         "repeat": repeat,
+        "save_schedule": intent.slots.get("save_schedule") is True,
     }
     context.user_data[KEY_PLAN] = plan
 
@@ -186,17 +198,37 @@ async def _advance(update, context, user_id: int, plan: dict) -> None:
             return
         plan["index"] += 1
 
-    plan["token"] = secrets.token_urlsafe(6)[:8]
-    context.user_data[KEY_PLAN] = plan
-
-    preview = build_plan_preview(plan)
+    dates = []
     if repeated:
         from services.date_range import expand_dates
 
         dates = expand_dates(
             str(plan["repeat"].get("start_date")), int(plan["repeat"].get("days"))
         )
+    else:
+        dates = sorted({str(item.get("date")) for item in items if item.get("date")})
+
+    normalized, errors = validate_plan_items(items, dates)
+    if errors:
+        plan["items"] = normalized
+        context.user_data[KEY_PLAN] = plan
+        await update.message.reply_text(
+            "Ada detail tanggal atau jam yang belum valid di draf ini. "
+            "Coba kirim koreksinya, atau ketik 'batal' ya."
+        )
+        return
+    plan["items"] = normalized
+
+    preview = build_plan_preview(plan)
+    if repeated:
         preview = build_repeat_preview(items, dates) + "\n\n" + preview
+    if not plan.get("save_schedule"):
+        context.user_data.pop(KEY_PLAN, None)
+        await update.message.reply_text(preview, parse_mode="Markdown")
+        return
+
+    plan["token"] = secrets.token_urlsafe(6)[:8]
+    context.user_data[KEY_PLAN] = plan
     await update.message.reply_text(
         preview,
         parse_mode="Markdown",
