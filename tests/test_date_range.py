@@ -29,6 +29,67 @@ class DetectRepeatTests(unittest.TestCase):
         result = detect_repeat("lari 3 hari ke depan")
         self.assertEqual(result, {"days": 3, "start_text": "besok"})
 
+    def test_three_day_phrase_without_space_starts_tomorrow(self) -> None:
+        self.assertEqual(
+            detect_repeat("buat rencana 3 hari kedepan"),
+            {"days": 3, "start_text": "besok"},
+        )
+
+    def test_seminggu_ke_depan_starts_tomorrow(self) -> None:
+        self.assertEqual(
+            detect_repeat("seminggu ke depan"),
+            {"days": 7, "start_text": "besok"},
+        )
+
+    def test_explicit_iso_start_is_preserved(self) -> None:
+        self.assertEqual(
+            detect_repeat("7 hari ke depan mulai 2026-12-14"),
+            {"days": 7, "start_text": "2026-12-14"},
+        )
+
+    def test_bare_minggu_depan_is_ambiguous(self) -> None:
+        self.assertEqual(
+            detect_repeat("buat jadwal minggu depan"),
+            {
+                "days": 7,
+                "start_text": "besok",
+                "ambiguity": "calendar_week_or_next_seven_days",
+            },
+        )
+
+    def test_next_seven_days_clarification_uses_tomorrow(self) -> None:
+        from datetime import date
+        import services.date_range as date_range
+
+        self.assertEqual(
+            date_range.resolve_week_clarification(
+                "7 hari mulai besok", date(2026, 12, 9)
+            ),
+            {"days": 7, "start_text": "besok"},
+        )
+
+    def test_calendar_week_clarification_uses_next_monday(self) -> None:
+        from datetime import date
+        import services.date_range as date_range
+
+        self.assertEqual(
+            date_range.resolve_week_clarification(
+                "pekan kalender", date(2026, 12, 9)
+            ),
+            {"days": 7, "start_text": "2026-12-14"},
+        )
+
+    def test_clarified_request_replaces_ambiguous_phrase(self) -> None:
+        import services.date_range as date_range
+
+        self.assertEqual(
+            date_range.apply_week_clarification(
+                "buat jadwal makan minggu depan",
+                {"days": 7, "start_text": "2026-12-14"},
+            ),
+            "buat jadwal makan 7 hari ke depan mulai 2026-12-14",
+        )
+
     def test_weekday_wins_over_besok(self) -> None:
         self.assertEqual(
             detect_repeat("selama seminggu mulai senin besok"),
@@ -81,6 +142,17 @@ class RangedPlanTests(unittest.TestCase):
         from bot.handlers.message_handler import ranged_plan_from
 
         self.assertIsNone(ranged_plan_from("halo", Intent(action=ACTION_CHAT, slots={}), None))
+
+    def test_ambiguous_next_week_is_not_promoted_without_clarification(self) -> None:
+        from services.intent_service import ACTION_CHAT, Intent
+        from bot.handlers.message_handler import ranged_plan_from
+
+        repeat = detect_repeat("buat jadwal minggu depan")
+        self.assertIsNone(
+            ranged_plan_from(
+                "buat jadwal minggu depan", Intent(action=ACTION_CHAT, slots={}), repeat
+            )
+        )
 
 
 class ExpandTests(unittest.TestCase):

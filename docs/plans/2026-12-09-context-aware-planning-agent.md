@@ -29,7 +29,7 @@
 - Modify: `bot/handlers/message_handler.py`
 - Test: `tests/test_date_range.py`, `tests/test_plan_integration.py`
 
-- [ ] **Step 1: Add duration and tomorrow-inclusive date tests**
+- [x] **Step 1: Add duration and tomorrow-inclusive date tests**
 
 Add these cases to `DetectRepeatTests` and `ExpandTests`:
 
@@ -59,21 +59,21 @@ def test_three_day_expansion_is_inclusive_from_tomorrow(self):
 
 Use `2026-12-09` as the supplied local “today” in the caller-level test, so the first included date is `2026-12-10`.
 
-- [ ] **Step 2: Run focused date tests and confirm the new cases fail**
+- [x] **Step 2: Run focused date tests and confirm the new cases fail**
 
 Run: `.\.venv\Scripts\python.exe -m unittest tests.test_date_range -v`
 Expected: the “kedepan” and ambiguity tests fail against the current detector; existing tests remain green.
 
-- [ ] **Step 3: Implement bounded duration detection**
+- [x] **Step 3: Implement bounded duration detection**
 
 Update `_DAYS_PATTERN` to accept optional whitespace in “ke depan” (`\s*`) while keeping the existing 2–30 day clamp. Detect exact bare “minggu depan” separately from “seminggu ke depan”; return `{"days": 7, "start_text": "besok", "ambiguity": "calendar_week_or_next_seven_days"}` only for the ambiguous phrase. Keep `detect_repeat()` output unchanged for unambiguous phrases.
 
-- [ ] **Step 4: Keep date expansion inclusive and verify**
+- [x] **Step 4: Keep date expansion inclusive and verify**
 
 Do not alter `expand_dates()` semantics; add the caller-level assertion that a repeat resolved from `today=date(2026, 12, 9)` with default start `besok` expands to `2026-12-10` through `2026-12-12`. When `detect_repeat()` returns the ambiguity marker, `message_handler.py` must ask whether the user means the next calendar week or seven consecutive days and must not stage a plan until clarified. Test that neither interpretation is silently executed. Run: `.\.venv\Scripts\python.exe -m unittest tests.test_date_range tests.test_plan_integration -v`
 Expected: all date tests pass.
 
-- [ ] **Step 5: Commit the date behavior**
+- [x] **Step 5: Commit the date behavior**
 
 Run: `git add services/date_range.py bot/handlers/message_handler.py tests/test_date_range.py tests/test_plan_integration.py; git commit -m "feat: resolve planning durations from tomorrow"`
 

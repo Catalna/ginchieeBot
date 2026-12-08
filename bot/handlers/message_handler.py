@@ -71,7 +71,11 @@ from services.nutrition_service import (
     replace_food_log,
     user_today,
 )
-from services.date_range import detect_repeat
+from services.date_range import (
+    apply_week_clarification,
+    detect_repeat,
+    resolve_week_clarification,
+)
 from services.target_service import get_active_target
 from services.personality import strip_markdown_for_telegram
 from services.preference_service import get_preferences, set_preference
@@ -99,6 +103,7 @@ CONFIRM_TTL_MINUTES = 10
 #: context.user_data keys.
 KEY_PENDING = "ginchiee_pending_confirm"
 KEY_DRAFT = "ginchiee_slots_draft"
+KEY_RANGE_CLARIFICATION = "ginchiee_range_clarification"
 
 #: Questions used to collect missing activity slots.
 SLOT_QUESTIONS = {
@@ -162,7 +167,11 @@ def ranged_plan_from(text: str, intent: Intent, repeat: dict | None):
     explicit verb. The local range signal must still win, otherwise the whole
     request silently becomes small talk.
     """
-    if not repeat or intent.action not in (ACTION_CHAT, ACTION_ADD_ACTIVITY):
+    if (
+        not repeat
+        or repeat.get("ambiguity")
+        or intent.action not in (ACTION_CHAT, ACTION_ADD_ACTIVITY)
+    ):
         return None
 
     from services.intent_service import ACTION_PLAN_WEEK
@@ -277,6 +286,26 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
     # An explicit nickname request always wins over any stale draft. It must
     # never be swallowed as the answer to an old "jam berapa?" question.
     name_change = _is_name_change_request(text)
+
+    pending_range = context.user_data.get(KEY_RANGE_CLARIFICATION)
+    if pending_range and (
+        name_change
+        or time.time() - pending_range.get("started_at", 0) > DRAFT_TTL_SECONDS
+    ):
+        context.user_data.pop(KEY_RANGE_CLARIFICATION, None)
+        pending_range = None
+    if pending_range:
+        if text.lower() in ("batal", "cancel", "ga jadi", "gak jadi"):
+            context.user_data.pop(KEY_RANGE_CLARIFICATION, None)
+            await update.message.reply_text("oke, permintaan rencananya aku batalkan ya")
+            return
+        repeat_choice = resolve_week_clarification(text, await user_today(user_id))
+        context.user_data.pop(KEY_RANGE_CLARIFICATION, None)
+        if repeat_choice:
+            text = apply_week_clarification(
+                str(pending_range.get("original_request") or ""), repeat_choice
+            )
+        # Unclear or unrelated replies continue through normal intent routing.
 
     if KEY_EDIT in context.user_data:
         if name_change or (
@@ -396,11 +425,17 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
         await _remember(user_id, text, "menampilkan agenda")
         return
 
-    if intent.action == ACTION_CHAT:
-        await _handle_chat(update, context, user_id, text, ai_service)
-        return
-
     repeat = intent.slots.get("repeat") or detect_repeat(text)
+    if repeat and repeat.get("ambiguity"):
+        context.user_data[KEY_RANGE_CLARIFICATION] = {
+            "original_request": text,
+            "started_at": time.time(),
+        }
+        await update.message.reply_text(
+            "Maksudmu 7 hari berurutan mulai besok, atau pekan kalender "
+            "(Senin–Minggu)? Pilih salah satu yaa."
+        )
+        return
     ranged = ranged_plan_from(text, intent, repeat)
     if ranged is not None:
         await start_plan(update, context, user_id, ranged, ai_service, repeat)
@@ -408,6 +443,10 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
 
     if intent.action == ACTION_PLAN_WEEK:
         await start_plan(update, context, user_id, intent, ai_service, repeat)
+        return
+
+    if intent.action == ACTION_CHAT:
+        await _handle_chat(update, context, user_id, text, ai_service)
         return
 
     if intent.action == ACTION_CHANGE_NAME and intent.is_complete:
