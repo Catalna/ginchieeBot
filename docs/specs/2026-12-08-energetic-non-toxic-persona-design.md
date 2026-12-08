@@ -36,13 +36,13 @@ Apply this voice consistently to:
 - Static user-facing replies in chat, food, photo, schedule, agenda, profile, plan, preference, and check-in handlers.
 - Inline-button confirmations and error/empty-state messages.
 
-Structured JSON extraction prompts and machine-readable outputs are not user-facing persona surfaces and must remain deterministic.
+Structured JSON schemas and factual extraction rules must remain unchanged. If a JSON response contains a user-facing `comment` field (such as image analysis), that field may follow the approved voice without changing its schema or extracted facts.
 
 ## Implementation Shape
 
 - Update `services/personality.py` instructions, positive examples, anti-examples, and deterministic sanitizer boundaries.
 - Update generation limits in `config/settings.py` and the AI service so useful long answers are possible without increasing every response's length.
-- Review and tune hand-written user-facing templates in handlers and reminder services to match the voice while preserving their meaning and operational details.
+- Review and tune hand-written user-facing templates in handlers and generated reminder prompts to match the voice while preserving their meaning and operational details.
 - Keep a single source of truth for core safety rules so chat prompts and sanitizer tests do not drift apart.
 
 ## Validation
