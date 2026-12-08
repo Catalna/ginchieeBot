@@ -44,6 +44,24 @@ def _route_dependencies(route_intent, route_mock=None):
 
 
 class PlanRangeClarificationTests(unittest.IsolatedAsyncioTestCase):
+    async def test_complete_plan_routes_followup_to_revision_flow(self):
+        update = _Update("ubah jogging ke sore")
+        context = _Context()
+        context.user_data[message_handler.KEY_PLAN] = {
+            "items": [{"title": "jogging", "kind": "activity", "time": "07:00"}],
+            "index": 1,
+            "started_at": 1e12,
+        }
+        with patch.object(message_handler, "user_exists", new_callable=AsyncMock, return_value=True), \
+             patch.object(message_handler, "handle_plan_revision", new_callable=AsyncMock, return_value=True, create=True) as revise, \
+             patch.object(message_handler, "handle_plan_answer", new_callable=AsyncMock) as fill:
+            await message_handler.handle_message(update, context)
+
+        revise.assert_awaited_once_with(
+            update, context, 123, "ubah jogging ke sore", context.bot_data["ai_service"]
+        )
+        fill.assert_not_awaited()
+
     async def test_ambiguous_week_asks_and_does_not_start_plan(self):
         update = _Update("buat jadwal makan dan jogging minggu depan")
         context = _Context()

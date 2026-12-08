@@ -83,6 +83,7 @@ from bot.handlers.plan_handler import (
     KEY_EDIT,
     KEY_PLAN,
     handle_plan_answer,
+    handle_plan_revision,
     start_plan,
 )
 from services.user_service import (
@@ -333,7 +334,13 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
             context.user_data.pop(KEY_PLAN, None)
             await update.message.reply_text("oke, rencananya aku batalkan ya")
             return
-        if await handle_plan_answer(update, context, user_id, text):
+        active_plan = context.user_data[KEY_PLAN]
+        if int(active_plan.get("index", 0)) >= len(active_plan.get("items") or []):
+            if await handle_plan_revision(
+                update, context, user_id, text, ai_service
+            ):
+                return
+        elif await handle_plan_answer(update, context, user_id, text):
             return
 
     draft = context.user_data.get(KEY_DRAFT)

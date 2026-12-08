@@ -79,3 +79,36 @@ def validate_plan_items(
         cleaned.append(normalized_item)
 
     return cleaned, errors
+
+
+def apply_plan_revision(
+    current_plan: dict, response: dict, dates: list[str] | None = None
+) -> dict:
+    """Apply a validated model revision while preserving approval scope."""
+    status = str((response or {}).get("status") or "").strip().lower()
+    if status in {"ambiguous", "unrelated"}:
+        question = str(response.get("question") or "").strip()
+        if status == "ambiguous" and not question:
+            question = "Bagian mana dari rencananya yang mau kamu ubah?"
+        return {"status": status, "plan": None, "question": question}
+
+    if status != "updated" or not isinstance(response.get("items"), list):
+        return {
+            "status": "ambiguous",
+            "plan": None,
+            "question": "Aku belum menangkap perubahan rencananya. Bagian mana yang mau diubah?",
+        }
+
+    items, errors = validate_plan_items(response["items"], dates)
+    if errors or not items:
+        return {
+            "status": "ambiguous",
+            "plan": None,
+            "question": "Ada detail rencana yang belum cocok. Bisa jelaskan perubahan yang kamu mau?",
+        }
+
+    revised = dict(current_plan)
+    revised["items"] = items
+    revised["revision"] = int(current_plan.get("revision") or 0) + 1
+    revised["token"] = ""
+    return {"status": "updated", "plan": revised, "question": ""}

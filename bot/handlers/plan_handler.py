@@ -115,10 +115,13 @@ def build_repeat_preview(items: list[dict], dates: list[str]) -> str:
     return "\n".join(lines)
 
 
-def build_plan_keyboard(token: str) -> InlineKeyboardMarkup:
+def build_plan_keyboard(token: str, revision: int = 1) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup([[
-        InlineKeyboardButton("✅ iya, simpan jadwalnya", callback_data=f"plan:{token}:yes"),
-        InlineKeyboardButton("❌ batal", callback_data=f"plan:{token}:no"),
+        InlineKeyboardButton(
+            "✅ iya, simpan jadwalnya",
+            callback_data=f"plan:{token}:{revision}:yes",
+        ),
+        InlineKeyboardButton("❌ batal", callback_data=f"plan:{token}:{revision}:no"),
     ]])
 
 
@@ -158,6 +161,8 @@ async def start_plan(
         "index": 0,
         "started_at": time.time(),
         "token": "",
+        "revision": 1,
+        "user_id": user_id,
         "repeat": repeat,
         "save_schedule": intent.slots.get("save_schedule") is True,
     }
@@ -232,7 +237,9 @@ async def _advance(update, context, user_id: int, plan: dict) -> None:
     await update.message.reply_text(
         preview,
         parse_mode="Markdown",
-        reply_markup=build_plan_keyboard(plan["token"]),
+        reply_markup=build_plan_keyboard(
+            plan["token"], int(plan.get("revision") or 1)
+        ),
     )
 
 
@@ -287,6 +294,66 @@ async def handle_plan_answer(update, context, user_id: int, text: str) -> bool:
     return True
 
 
+async def handle_plan_revision(
+    update, context, user_id: int, text: str, ai_service
+) -> bool:
+    """Revise a complete active draft; unrelated messages fall through."""
+    plan = context.user_data.get(KEY_PLAN)
+    if not plan or not ai_service or not hasattr(ai_service, "revise_plan"):
+        return False
+
+    result = await ai_service.revise_plan(text, plan)
+    status = result.get("status")
+    if status == "unrelated":
+        return False
+    if status != "updated" or not isinstance(result.get("plan"), dict):
+        question = str(result.get("question") or "").strip()
+        await update.message.reply_text(
+            question or "Bagian mana dari rencananya yang mau kamu ubah?"
+        )
+        return True
+
+    revised = result["plan"]
+    revised["user_id"] = user_id
+    revised["token"] = secrets.token_urlsafe(6)[:8]
+    context.user_data[KEY_PLAN] = revised
+
+    dates: list[str] = []
+    repeated = revised.get("repeat")
+    if repeated and repeated.get("start_date") and repeated.get("days"):
+        from services.date_range import expand_dates
+
+        dates = expand_dates(
+            str(repeated["start_date"]), int(repeated["days"])
+        )
+    else:
+        dates = sorted({
+            str(item.get("date"))
+            for item in revised.get("items") or []
+            if item.get("date")
+        })
+
+    preview = build_plan_preview(revised)
+    if repeated:
+        preview = (
+            build_repeat_preview(revised.get("items") or [], dates)
+            + "\n\n"
+            + preview
+        )
+    await update.message.reply_text(
+        preview,
+        parse_mode="Markdown",
+        reply_markup=(
+            build_plan_keyboard(revised["token"], revised["revision"])
+            if revised.get("save_schedule")
+            else None
+        ),
+    )
+    if not revised.get("save_schedule"):
+        context.user_data.pop(KEY_PLAN, None)
+    return True
+
+
 def _extract_slot(text: str, slot: str, today: date) -> str:
     from bot.handlers.message_handler import _extract_date, _extract_time
 
@@ -307,13 +374,24 @@ async def handle_plan_callback(update, context) -> None:
     await query.answer()
 
     parts = (query.data or "").split(":")
-    if len(parts) != 3:
-        await query.edit_message_text("tombolnya agak aneh, coba lagi ya")
+    if len(parts) != 4:
+        await query.edit_message_text("konfirmasinya sudah kadaluarsa. mau kita buat lagi?")
         return
 
-    _, token, decision = parts
+    _, token, revision_text, decision = parts
+    try:
+        revision = int(revision_text)
+    except ValueError:
+        await query.edit_message_text("konfirmasinya sudah kadaluarsa. mau kita buat lagi?")
+        return
     plan = context.user_data.get(KEY_PLAN)
-    if not plan or plan.get("token") != token:
+    user_id = update.effective_user.id if update.effective_user else None
+    if (
+        not plan
+        or plan.get("token") != token
+        or int(plan.get("revision") or 1) != revision
+        or (plan.get("user_id") is not None and plan.get("user_id") != user_id)
+    ):
         await query.edit_message_text("konfirmasinya sudah kadaluarsa. mau kita buat lagi?")
         return
 

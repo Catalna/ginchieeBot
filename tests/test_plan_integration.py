@@ -123,7 +123,7 @@ class RangedPlanIntegrationTests(unittest.TestCase):
             self.assertIn("2 hari", update.message.sent[-1])
 
             token = plan["token"]
-            confirm = _Update(f"plan:{token}:yes")
+            confirm = _Update(f"plan:{token}:{plan['revision']}:yes")
             await handle_plan_callback(confirm, context)
             self.assertIn("9 kegiatan", confirm.callback_query.edited[-1])
             markup = confirm.callback_query.markups[-1]

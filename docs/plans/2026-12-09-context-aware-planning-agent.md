@@ -194,28 +194,28 @@ Run: `git add services/planning_service.py bot/handlers/plan_handler.py services
 - Modify: `bot/handlers/plan_handler.py`
 - Test: `tests/test_plan_integration.py`, `tests/test_plan_handler.py`
 
-- [ ] **Step 1: Add revision-state regression tests**
+- [x] **Step 1: Add revision-state regression tests**
 
 Test that an active plan accepts a natural-language edit (“ubah jogging ke sore”), updates only the intended item, generates a new confirmation token, and no longer accepts the old callback token. Test that an ambiguous correction asks which item/field, and that an unrelated food-log message escapes to the normal router rather than being consumed as a plan slot answer.
 
-- [ ] **Step 2: Run focused tests and confirm failures**
+- [x] **Step 2: Run focused tests and confirm failures**
 
 Run: `.\.venv\Scripts\python.exe -m unittest tests.test_plan_integration tests.test_plan_handler -v`
 Expected: correction and stale-token cases fail against the current slot-only plan handler.
 
-- [ ] **Step 3: Add a bounded JSON plan-revision operation**
+- [x] **Step 3: Add a bounded JSON plan-revision operation**
 
 Add `AIService.revise_plan(message, plan, context) -> dict` using the existing JSON model. The prompt must return exactly `{"status":"updated|ambiguous|unrelated","items":[...],"question":""}`; include the current structured draft and relevant supplied context; instruct the model to change only details requested by the user, preserve unrelated items, never invent user history, and label any newly proposed field in `proposed_fields`. Validate the response with `validate_plan_items()` before returning it. Do not change the food/image extraction schemas or generation config.
 
-- [ ] **Step 4: Route active-plan follow-ups through revision**
+- [x] **Step 4: Route active-plan follow-ups through revision**
 
 In `message_handler.py`, revise the active `KEY_PLAN` follow-up path so the AI revision operation runs before slot filling when a complete plan preview already exists. Apply `updated` results to the draft, increment `revision`, rotate `token`, rerender and resend the preview; answer `ambiguous` with the supplied focused question; let `unrelated` continue through ordinary intent routing. Keep existing slot-filling behavior while required user-provided details are still missing.
 
-- [ ] **Step 5: Bind approval to latest revision**
+- [x] **Step 5: Bind approval to latest revision**
 
 Store `revision` with the active plan and confirmation token. Encode both in callback data as `plan:{token}:{revision}:yes|no`; parse the four fields in `handle_plan_callback()` and compare both to the current plan before any action. Reject old three-field callbacks, stale revisions, and consumed tokens without executing. Ensure an edit always creates a fresh token and does not call any persistence service.
 
-- [ ] **Step 6: Run revision integration tests and commit**
+- [x] **Step 6: Run revision integration tests and commit**
 
 Run: `.\.venv\Scripts\python.exe -m unittest tests.test_plan_integration tests.test_plan_handler -v`
 Expected: edits update previews, stale approvals do not persist, ambiguous edits ask, and unrelated messages still route normally.
