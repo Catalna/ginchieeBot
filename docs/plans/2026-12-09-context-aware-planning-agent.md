@@ -83,16 +83,16 @@ Run: `git add services/date_range.py bot/handlers/message_handler.py tests/test_
 - Modify: `services/intent_service.py`
 - Test: `tests/test_intent_router.py`
 
-- [ ] **Step 1: Add planner prompt and metadata regression tests**
+- [x] **Step 1: Add planner prompt and metadata regression tests**
 
 Add tests asserting `build_route_prompt()` for a multi-day request includes instructions to prioritize the current request, use supplied preferences only when relevant, mark generated defaults as proposals, and never claim an unknown habit as user history. Add `parse_intent()` tests proving PLAN_WEEK preserves `"proposed_fields": ["time"]`, removes unsupported proposal names, and records whether the user asked to create persisted schedules/reminders (`save_schedule: true|false`). A written-plan request must normalize to `save_schedule=False`; a request to “masukkan jadwal dan ingatkan” must normalize to `True`.
 
-- [ ] **Step 2: Run the intent tests and confirm they fail**
+- [x] **Step 2: Run the intent tests and confirm they fail**
 
 Run: `.\.venv\Scripts\python.exe -m unittest tests.test_intent_router -v`
 Expected: new prompt/metadata assertions fail; existing action routing tests pass.
 
-- [ ] **Step 3: Extend only the PLAN_WEEK prompt and item normalizer**
+- [x] **Step 3: Extend only the PLAN_WEEK prompt and item normalizer**
 
 In the PLAN_WEEK prompt, instruct the model to:
 1. Use request details first and supplied profile/preferences/history only when relevant.
@@ -104,7 +104,7 @@ In the PLAN_WEEK prompt, instruct the model to:
 
 In `_normalise_items()`, preserve only allowed proposal names (`date`, `time`, `notes`) from a list-valued `proposed_fields`, and default to `[]`. Do not modify food, deletion, preference, or other router action rules.
 
-- [ ] **Step 4: Run focused intent tests and commit**
+- [x] **Step 4: Run focused intent tests and commit**
 
 Run: `.\.venv\Scripts\python.exe -m unittest tests.test_intent_router -v`
 Expected: all router tests pass.

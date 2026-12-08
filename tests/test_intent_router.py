@@ -50,6 +50,43 @@ class NewIntentTests(unittest.TestCase):
         self.assertEqual(intent.slots["items"][0]["kind"], "meal")
         self.assertEqual(intent.slots["items"][1]["title"], "jadwal lari")
 
+    def test_plan_metadata_preserves_proposals_and_save_intent(self) -> None:
+        intent = parse_intent({
+            "action": "PLAN_WEEK",
+            "slots": {
+                "save_schedule": True,
+                "items": [{
+                    "title": "jogging",
+                    "kind": "activity",
+                    "time": "07:00",
+                    "proposed_fields": ["time", "user_history"],
+                }],
+            },
+        })
+        self.assertTrue(intent.slots["save_schedule"])
+        self.assertEqual(intent.slots["items"][0]["proposed_fields"], ["time"])
+
+        written = parse_intent({
+            "action": "PLAN_WEEK",
+            "slots": {"items": [{"title": "menu", "kind": "note"}]},
+        })
+        self.assertFalse(written.slots["save_schedule"])
+        self.assertEqual(written.slots["items"][0]["proposed_fields"], [])
+
+    def test_plan_prompt_grounds_defaults_and_saved_context(self) -> None:
+        prompt = build_route_prompt(
+            "buat jadwal makan dan jogging 3 hari ke depan",
+            {"weight_kg": 60},
+            [],
+            [],
+            "",
+            {"jam_olahraga": "18:00"},
+        )
+        self.assertIn("proposed_fields", prompt)
+        self.assertIn("jangan mengklaim", prompt.lower())
+        self.assertIn("save_schedule", prompt)
+        self.assertIn("preferensi", prompt.lower())
+
     def test_plan_week_without_items_demoted_to_chat(self) -> None:
         intent = parse_intent({"action": "PLAN_WEEK", "slots": {"items": []}})
         self.assertEqual(intent.action, ACTION_CHAT)

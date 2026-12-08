@@ -306,19 +306,26 @@ Pilih TEPAT SATU action:
    Pemicu: "agenda aku apa aja", "ada jadwal apa", "list kegiatan aku",
    "apa aja yang harus aku lakukan", "kegiatan minggu ini apa", "jadwalku dong".
 
-10. PLAN_WEEK - user meminta RENCANA/DAFTAR yang berisi BANYAK item sekaligus,
+    10. PLAN_WEEK - user meminta RENCANA/DAFTAR yang berisi BANYAK item sekaligus,
     biasanya dipisah koma atau kata "include", untuk seminggu/beberapa hari.
     Contoh: "jadwal seminggu yang include jam makan, menu makan, jadwal olahraga, jadwal lari",
     "buatin aku jadwal diet seminggu: jam makan aku, jadwal lari dan olahraga".
     WAJIB pilih PLAN_WEEK (BUKAN ADD_ACTIVITY) kalau ada lebih dari satu item.
-    Isi: {{"plan_text": "rencana mingguan singkat dalam Bahasa Indonesia",
+    Isi: {{"plan_text": "rencana singkat dalam Bahasa Indonesia",
+    "save_schedule": true atau false,
     "items": [
-      {{"title": "nama item", "kind": "meal|activity|note", "date": "YYYY-MM-DD atau ''", "time": "HH:MM atau ''", "notes": ""}}
+      {{"title": "nama item", "kind": "meal|activity|note", "date": "YYYY-MM-DD atau ''", "time": "HH:MM atau ''", "notes": "", "proposed_fields": []}}
     ]}}
     - kind "meal" = jadwal makan berulang (cukup jam, tanggal boleh kosong).
     - kind "activity" = kegiatan ber-tanggal (butuh tanggal DAN jam).
     - kind "note" = bagian rencana seperti "menu makan", TIDAK disimpan sebagai jadwal.
-    Kalau user belum menyebut jam/tanggal, kosongkan field itu (pakai ""). JANGAN mengarang.
+    Gunakan permintaan sekarang sebagai sumber utama; preferensi/riwayat yang disediakan hanya untuk personalisasi bila relevan.
+    Boleh mengusulkan detail non-kritis yang belum disebut agar draf tetap berguna. Untuk setiap nilai usulan,
+    sebutkan nama field-nya dalam "proposed_fields" (misalnya ["time"]); nilai yang diminta user atau didukung konteks
+    tersimpan jangan ditandai sebagai usulan. Jangan mengklaim kebiasaan user yang tidak ada di konteks.
+    Jangan mengarang fakta pribadi, batasan kesehatan, atau target medis.
+    Isi "save_schedule": true hanya jika user meminta membuat/menyimpan jadwal atau reminder; selain itu false.
+    Untuk aktivitas berulang, kosongkan tanggal per item dan biarkan aplikasi mengembangkan rentang tanggal.
     JANGAN mengarahkan ke ADD_ACTIVITY untuk permintaan banyak item ini.
 
 11. SET_PREFERENCE - user secara eksplisit meminta Ginchiee mengingat sesuatu
@@ -434,6 +441,10 @@ def _normalise_items(raw: Any) -> list[dict]:
             "date": str(entry.get("date") or "").strip()[:10],
             "time": raw_time,
             "notes": str(entry.get("notes") or "").strip(),
+            "proposed_fields": [
+                field for field in entry.get("proposed_fields", [])
+                if isinstance(field, str) and field in {"date", "time", "notes"}
+            ] if isinstance(entry.get("proposed_fields"), list) else [],
         })
 
     return items
@@ -468,6 +479,7 @@ def parse_intent(payload: Any) -> Optional[Intent]:
     if action == ACTION_PLAN_WEEK:
         slots["items"] = _normalise_items(slots.get("items"))
         slots["plan_text"] = str(slots.get("plan_text") or "").strip()
+        slots["save_schedule"] = slots.get("save_schedule") is True
         if not slots["plan_text"] and slots["items"]:
             slots["plan_text"] = "Rencana: " + ", ".join(i["title"] for i in slots["items"])
     if action in (ACTION_PLAN_WEEK, ACTION_ADD_ACTIVITY):
