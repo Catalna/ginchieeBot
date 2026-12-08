@@ -254,7 +254,7 @@ Run: `.\.venv\Scripts\python.exe -m unittest tests.test_date_range tests.test_in
 Then run: `.\.venv\Scripts\python.exe -m unittest discover -s tests`
 Expected: focused tests and the full suite report `OK`.
 
-- [ ] **Step 7: Compile, import, review, and commit**
+- [x] **Step 7: Compile, import, review, and commit**
 
 Run: `.\.venv\Scripts\python.exe -m py_compile main.py services/date_range.py services/intent_service.py services/planning_service.py services/ai_service.py bot/handlers/message_handler.py bot/handlers/plan_handler.py`
 Run: `.\.venv\Scripts\python.exe -c "import main; print('main import OK')"`
