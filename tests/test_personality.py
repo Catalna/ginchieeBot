@@ -50,6 +50,15 @@ class PersonaStructureTests(unittest.TestCase):
         for token in ("DILARANG", "bullet", "Anda", "Sebagai AI"):
             self.assertIn(token.lower(), PERSONA_SYSTEM_INSTRUCTION.lower())
 
+    def test_persona_encourages_excited_kind_and_sometimes_longer_replies(self) -> None:
+        from config.settings import MAX_REPLY_CHARS, MAX_REPLY_SENTENCES
+        from services.personality import PERSONA_SYSTEM_INSTRUCTION, build_persona_guard_prompt
+
+        for token in ("ceria", "santai", "jangan menghina", "sesekali"):
+            self.assertIn(token, PERSONA_SYSTEM_INSTRUCTION.lower())
+        self.assertIn(str(MAX_REPLY_SENTENCES), build_persona_guard_prompt())
+        self.assertIn(str(MAX_REPLY_CHARS), build_persona_guard_prompt())
+
 
 class SanitizerTests(unittest.TestCase):
     def test_strips_formal_openers(self) -> None:
@@ -93,6 +102,17 @@ class SanitizerTests(unittest.TestCase):
         self.assertLessEqual(len(out) + 1, 60)
         self.assertNotIn("🎉", out)
 
+    def test_allows_three_emojis(self) -> None:
+        reply = "yeay, berhasil nih 😆✨💖"
+        self.assertEqual(sanitize_reply(reply), reply)
+
+    def test_keeps_useful_long_reply_within_expanded_limit(self) -> None:
+        reply = " ".join(
+            f"Bagian {index} ini menjelaskan langkahnya dengan jelas."
+            for index in range(1, 7)
+        )
+        self.assertEqual(sanitize_reply(reply), reply)
+
     def test_truncates_long_reply_at_sentence(self) -> None:
         long_text = (
             "wah kamu udah makan nasi goreng sama ayam geprek? "
@@ -129,6 +149,15 @@ class EthicsTests(unittest.TestCase):
         out = sanitize_reply(rude).lower()
         for word in ("bawel", "komandan", "ampun", "sayang", "ngambek"):
             self.assertNotIn(word, out, word)
+
+    def test_insults_are_removed_but_playful_language_is_preserved(self) -> None:
+        out = sanitize_reply("ih bawel, kamu bodoh banget").lower()
+        self.assertNotIn("bawel", out)
+        self.assertNotIn("bodoh", out)
+        self.assertEqual(
+            sanitize_reply("wkwk, lucu banget nih"),
+            "wkwk, lucu banget nih",
+        )
 
     def test_ethics_instruction_is_explicit(self) -> None:
         from services.personality import ETHICS_SYSTEM_INSTRUCTION

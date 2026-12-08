@@ -88,9 +88,9 @@ BOT_NAME: str = "Ginchiee"
 BOT_PERSONALITY: str = "playful_supportive"
 
 # Style guardrails applied to every user-facing reply.
-MAX_REPLY_SENTENCES: int = 3
-MAX_REPLY_EMOJI: int = 2
-MAX_REPLY_CHARS: int = 450
+MAX_REPLY_SENTENCES: int = 8
+MAX_REPLY_EMOJI: int = 3
+MAX_REPLY_CHARS: int = 1200
 
 # ── Nutrition ─────────────────────────────────────────────────────────────────
 
