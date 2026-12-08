@@ -17,7 +17,7 @@
 - Create `services/planning_service.py` — deterministic plan validation, assumptions, and date-range invariants.
 - Modify `services/ai_service.py` — structured draft revision from user corrections, keeping schemas bounded.
 - Modify `bot/handlers/plan_handler.py` — preview assumptions/date range, fill proposed low-risk details, versioned confirmation, safe execution reporting.
-- Modify `bot/handlers/message_handler.py` — route active-plan follow-ups as edits without swallowing unrelated user messages.
+- Modify `bot/handlers/message_handler.py` — route ambiguous ranges to clarification and active-plan follow-ups as edits without swallowing unrelated user messages.
 - Modify `tests/test_date_range.py`, `tests/test_intent_router.py`, `tests/test_plan_handler.py`, and `tests/test_plan_integration.py`; create `tests/test_planning_service.py`.
 
 ## Tasks
@@ -26,7 +26,8 @@
 
 **Files:**
 - Modify: `services/date_range.py`
-- Test: `tests/test_date_range.py`
+- Modify: `bot/handlers/message_handler.py`
+- Test: `tests/test_date_range.py`, `tests/test_plan_integration.py`
 
 - [ ] **Step 1: Add duration and tomorrow-inclusive date tests**
 
@@ -69,12 +70,12 @@ Update `_DAYS_PATTERN` to accept optional whitespace in “ke depan” (`\s*`) w
 
 - [ ] **Step 4: Keep date expansion inclusive and verify**
 
-Do not alter `expand_dates()` semantics; add the caller-level assertion that a repeat resolved from `today=date(2026, 12, 9)` with default start `besok` expands to `2026-12-10` through `2026-12-12`. Run: `.\.venv\Scripts\python.exe -m unittest tests.test_date_range -v`
+Do not alter `expand_dates()` semantics; add the caller-level assertion that a repeat resolved from `today=date(2026, 12, 9)` with default start `besok` expands to `2026-12-10` through `2026-12-12`. When `detect_repeat()` returns the ambiguity marker, `message_handler.py` must ask whether the user means the next calendar week or seven consecutive days and must not stage a plan until clarified. Test that neither interpretation is silently executed. Run: `.\.venv\Scripts\python.exe -m unittest tests.test_date_range tests.test_plan_integration -v`
 Expected: all date tests pass.
 
 - [ ] **Step 5: Commit the date behavior**
 
-Run: `git add services/date_range.py tests/test_date_range.py; git commit -m "feat: resolve planning durations from tomorrow"`
+Run: `git add services/date_range.py bot/handlers/message_handler.py tests/test_date_range.py tests/test_plan_integration.py; git commit -m "feat: resolve planning durations from tomorrow"`
 
 ### Task 2: Grounded structured planning intent
 
@@ -212,7 +213,7 @@ In `message_handler.py`, revise the active `KEY_PLAN` follow-up path so the AI r
 
 - [ ] **Step 5: Bind approval to latest revision**
 
-Store `revision` with the active plan and confirmation token. In `handle_plan_callback()`, compare both token and revision to the current plan before any action. Reject stale or consumed callbacks without executing. Ensure an edit always creates a fresh token and does not call any persistence service.
+Store `revision` with the active plan and confirmation token. Encode both in callback data as `plan:{token}:{revision}:yes|no`; parse the four fields in `handle_plan_callback()` and compare both to the current plan before any action. Reject old three-field callbacks, stale revisions, and consumed tokens without executing. Ensure an edit always creates a fresh token and does not call any persistence service.
 
 - [ ] **Step 6: Run revision integration tests and commit**
 
@@ -239,17 +240,21 @@ Expected: the written-only and latest-version execution tests fail before the ex
 
 In `handle_plan_callback()`, before the first service call, re-run `validate_plan_items()` with the plan’s resolved dates and verify `save_schedule is True`. Use the existing `set_meal_schedule()` and `add_activity()` functions only for validated items included in the active plan. For written-only drafts, never expose a save callback. Keep cancellation side-effect free.
 
-- [ ] **Step 4: Report actual partial success**
+- [ ] **Step 4: Keep written-only plans side-effect free**
+
+When `save_schedule` is false, return the written plan in the message flow, clear active plan state, and expose no persistence callback. Test that state is cleared and neither schedule nor activity services are called.
+
+- [ ] **Step 5: Report actual partial success**
 
 Wrap each confirmed item write so a failure is recorded with that item; continue only where safe. Return a truthful summary listing successful and failed items separately. Do not show “saved” for a failed item. Consume the callback token before execution so repeated callbacks cannot duplicate schedule/activity entries.
 
-- [ ] **Step 5: Run focused and full regression suites**
+- [ ] **Step 6: Run focused and full regression suites**
 
 Run: `.\.venv\Scripts\python.exe -m unittest tests.test_date_range tests.test_intent_router tests.test_planning_service tests.test_plan_handler tests.test_plan_integration -v`
 Then run: `.\.venv\Scripts\python.exe -m unittest discover -s tests`
 Expected: focused tests and the full suite report `OK`.
 
-- [ ] **Step 6: Compile, import, review, and commit**
+- [ ] **Step 7: Compile, import, review, and commit**
 
 Run: `.\.venv\Scripts\python.exe -m py_compile main.py services/date_range.py services/intent_service.py services/planning_service.py services/ai_service.py bot/handlers/message_handler.py bot/handlers/plan_handler.py`
 Run: `.\.venv\Scripts\python.exe -c "import main; print('main import OK')"`
