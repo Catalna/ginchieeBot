@@ -7,7 +7,6 @@ revision may execute, and the entry is consumed before the first write.
 import logging
 import secrets
 import time
-from datetime import datetime
 
 from services.agent.tools import TOOL_REGISTRY, validate_tool_call
 
