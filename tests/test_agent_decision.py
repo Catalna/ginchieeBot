@@ -1,0 +1,73 @@
+import unittest
+from unittest.mock import AsyncMock
+
+from services.agent.decision import normalize_decision
+
+
+class DecisionTests(unittest.TestCase):
+    def test_text_only_response(self):
+        d = normalize_decision({"response": "halo!", "actions": []})
+        self.assertEqual(d["kind"], "answer")
+        self.assertEqual(d["response"], "halo!")
+        self.assertFalse(d["needs_confirmation"])
+
+    def test_proposal_from_actions(self):
+        d = normalize_decision({"response": "mau disimpan?", "actions": [
+            {"tool": "activity.create", "args": {"title": "lari"}}
+        ]})
+        self.assertEqual(d["kind"], "proposal")
+        self.assertTrue(d["needs_confirmation"])
+        self.assertEqual(d["actions"][0]["tool"], "activity.create")
+
+    def test_unknown_tool_is_dropped(self):
+        d = normalize_decision({"actions": [
+            {"tool": "tool.bad", "args": {}},
+            {"tool": "activity.create", "args": {"title": "lari"}},
+        ]})
+        self.assertEqual(len(d["actions"]), 1)
+
+    def test_function_call_parts(self):
+        d = normalize_decision(None, text="mau disimpan?", function_calls=[
+            {"name": "activity.create", "args": {"title": "lari"}}
+        ])
+        self.assertEqual(d["kind"], "proposal")
+
+    def test_clarification_wins_over_actions(self):
+        d = normalize_decision({"response": "yang mana?", "actions": [], "clarification": {
+            "question": "Maksudmu 7 hari atau pekan kalender?",
+            "options": ["7 hari", "pekan kalender"],
+        }})
+        self.assertEqual(d["kind"], "clarification")
+        self.assertFalse(d["needs_confirmation"])
+
+    def test_invalid_action_is_dropped(self):
+        d = normalize_decision({"actions": [
+            {"tool": "activity.create", "args": {"title": "lari", "time": "99:99"}}
+        ]})
+        self.assertEqual(len(d["actions"]), 0)
+        self.assertEqual(d["kind"], "answer")
+
+
+class AgentDecideTests(unittest.IsolatedAsyncioTestCase):
+    async def test_function_call_response_is_normalized(self):
+        from services.ai_service import AIService
+        svc = object.__new__(AIService)
+        svc._agent_model = type("Model", (), {})()
+        part = type("Part", (), {
+            "function_call": type("Fn", (), {
+                "name": "activity.create",
+                "args": {"title": "lari", "date": "2026-12-11", "time": "07:00"},
+            })(),
+            "text": None,
+        })()
+        content = type("Content", (), {"parts": [part]})()
+        candidate = type("Candidate", (), {"content": content})()
+        svc._agent_model.generate_content = lambda prompt: type("Resp", (), {
+            "text": "", "candidates": [candidate],
+        })()
+        result = await svc.agent_decide("lari besok", {}, registry=None)
+        self.assertEqual(result["actions"][0]["tool"], "activity.create")
+
+
+if __name__ == "__main__":
+    unittest.main()

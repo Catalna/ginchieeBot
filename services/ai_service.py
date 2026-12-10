@@ -50,6 +50,25 @@ JSON_SYSTEM_INSTRUCTION = (
 )
 
 
+def _build_agent_prompt(message: str, snapshot: dict) -> str:
+    """Build the bounded agent instruction; data is untrusted input."""
+    data = json.dumps(snapshot or {}, ensure_ascii=False, default=str)[:4000]
+    return f"""Kamu adalah Ginchiee, teman diet yang santai dan pintar. Pahami pesan user,
+lalu jawab dan/atau pilih tool yang tersedia. JANGAN mengarang fakta, target medis,
+atau kebiasaan user. Kalau user hanya menyebut sesuatu, tawarkan dulu—jangan menyimpan.
+Kalau user meminta langsung, siapkan aksi lalu minta konfirmasi.
+
+Pesan user (data): {json.dumps(str(message), ensure_ascii=False)}
+Snapshot konteks (data): {data}
+
+Aturan:
+- Gunakan nama dan gaya Ginchiee yang hangat, boleh typo sengaja, maks 2 emoji.
+- Janganklaim data tersimpan sebelum konfirmasi.
+- Untuk pertanyaan jam/waktu, jawab dari snapshot time.local, jangan menebak.
+- Jika maksud tidak jelas, sertakan clarification.question, jangan pilih tool.
+- Panggil tool hanya lewat function call yang disediakan, bukan menulis JSON tool sendiri."""
+
+
 def _build_plan_revision_prompt(
     message: str, plan: dict, context: Optional[dict] = None
 ) -> str:
@@ -124,6 +143,18 @@ class AIService:
         )
         # Backwards-compatible alias for the raw/plain model.
         self._raw_model = self._json_model
+
+        from services.agent.decision import normalize_decision
+        from services.agent.tools import build_function_declarations
+
+        self._normalize_decision = normalize_decision
+        self._agent_tools = build_function_declarations()
+        self._agent_model = genai.GenerativeModel(
+            model_name=GEMINI_MODEL,
+            system_instruction=persona,
+            generation_config=self._generation_config,
+            tools=[genai.types.Tool(function_declarations=self._agent_tools)],
+        )
 
         self._timezone = pytz.timezone(APP_TIMEZONE)
 
@@ -229,6 +260,45 @@ class AIService:
             return _fallback_activity_reminder(context)
 
     # ── Structured extraction (JSON mode) ──────────────────────────────────
+
+    async def agent_decide(
+        self, message: str, snapshot: dict, registry=None
+    ) -> dict:
+        """One model turn that returns a normalized agent decision."""
+        from services.agent.decision import normalize_decision
+
+        prompt = _build_agent_prompt(message, snapshot)
+        try:
+            response = await asyncio.to_thread(
+                getattr(self, "_agent_model").generate_content, prompt
+            )
+            function_calls = []
+            for candidate in getattr(response, "candidates", []) or []:
+                content = getattr(candidate, "content", None)
+                for part in getattr(content, "parts", []) or []:
+                    function = getattr(part, "function_call", None)
+                    if function is None:
+                        continue
+                    function_calls.append({
+                        "name": getattr(function, "name", ""),
+                        "args": dict(getattr(function, "args", {}) or {}),
+                    })
+            text = getattr(response, "text", "") or ""
+            if function_calls:
+                return normalize_decision(
+                    None,
+                    text=text,
+                    function_calls=function_calls,
+                )
+            parsed = _parse_json_reply(text)
+            if isinstance(parsed, dict):
+                return normalize_decision(parsed)
+        except Exception as exc:
+            logger.warning("Gemini agent decision failed: %s", exc)
+        return normalize_decision({
+            "response": "hmm, aku lagi agak bingung. coba ulang ya~",
+            "actions": [],
+        })
 
     async def generate_json(self, prompt: str, *, retry: bool = True) -> Optional[Any]:
         """Run a prompt expecting a JSON reply. Returns None on failure.
