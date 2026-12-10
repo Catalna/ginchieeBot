@@ -44,7 +44,7 @@ def _route_dependencies(route_intent, route_mock=None):
 
 
 class PlanRangeClarificationTests(unittest.IsolatedAsyncioTestCase):
-    async def test_complete_plan_routes_followup_to_revision_flow(self):
+    async def test_legacy_plan_draft_cannot_take_over_free_text(self):
         update = _Update("ubah jogging ke sore")
         context = _Context()
         context.user_data[message_handler.KEY_PLAN] = {
@@ -57,12 +57,11 @@ class PlanRangeClarificationTests(unittest.IsolatedAsyncioTestCase):
              patch.object(message_handler, "handle_plan_answer", new_callable=AsyncMock) as fill:
             await message_handler.handle_message(update, context)
 
-        revise.assert_awaited_once_with(
-            update, context, 123, "ubah jogging ke sore", context.bot_data["ai_service"]
-        )
+        revise.assert_not_awaited()
         fill.assert_not_awaited()
+        self.assertIn("belum ada perubahan data", update.message.sent[-1].lower())
 
-    async def test_ambiguous_week_asks_and_does_not_start_plan(self):
+    async def test_legacy_router_cannot_start_a_free_text_plan(self):
         update = _Update("buat jadwal makan dan jogging minggu depan")
         context = _Context()
         intent = Intent(action=ACTION_CHAT, slots={})
@@ -71,14 +70,12 @@ class PlanRangeClarificationTests(unittest.IsolatedAsyncioTestCase):
              patch.object(message_handler, "start_plan", new_callable=AsyncMock) as start_plan:
             await message_handler.handle_message(update, context)
 
-        key = getattr(message_handler, "KEY_RANGE_CLARIFICATION", None)
-        self.assertIsNotNone(key)
-        self.assertIn(key, context.user_data)
-        self.assertIn("pekan kalender", update.message.sent[-1].lower())
+        self.assertEqual(context.user_data, {})
+        self.assertIn("belum ada perubahan data", update.message.sent[-1].lower())
         chat.assert_not_awaited()
         start_plan.assert_not_awaited()
 
-    async def test_clarification_resumes_plan_with_resolved_iso_start(self):
+    async def test_legacy_range_clarification_cannot_resume_free_text_plan(self):
         update = _Update("pekan kalender")
         context = _Context()
         key = getattr(message_handler, "KEY_RANGE_CLARIFICATION", "ginchiee_range_clarification")
@@ -94,10 +91,10 @@ class PlanRangeClarificationTests(unittest.IsolatedAsyncioTestCase):
             today.return_value = date(2026, 12, 9)
             await message_handler.handle_message(update, context)
 
-        self.assertNotIn(key, context.user_data)
-        routed_text = route_mock.await_args.kwargs["message"]
-        self.assertIn("7 hari ke depan mulai 2026-12-14", routed_text)
-        start_plan.assert_awaited_once()
+        self.assertIn(key, context.user_data)
+        route_mock.assert_not_awaited()
+        start_plan.assert_not_awaited()
+        self.assertIn("belum ada perubahan data", update.message.sent[-1].lower())
 
 
 if __name__ == "__main__":

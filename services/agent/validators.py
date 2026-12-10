@@ -1,8 +1,10 @@
 """Deterministic validation of agent tool arguments."""
 
 from datetime import date
+import re
 
 _TIME_RE = __import__("re").compile(r"^([01]\d|2[0-3]):[0-5]\d$")
+_TITLE_SENTENCE_RE = re.compile(r"[.!?]")
 
 
 def _valid_date(value: str) -> bool:
@@ -23,7 +25,8 @@ def validate_tool_call(name: str, args: dict) -> tuple[bool, str, dict]:
 
     raw = args if isinstance(args, dict) else {}
     cleaned = {}
-    for field in spec["required"]:
+    required = list(spec["required"])
+    for field in required:
         if field not in raw or raw[field] in (None, ""):
             return False, f"missing_{field}", {}
         cleaned[field] = raw[field]
@@ -31,16 +34,59 @@ def validate_tool_call(name: str, args: dict) -> tuple[bool, str, dict]:
         if key not in cleaned:
             cleaned[key] = value
 
+    if name == "activity.create":
+        title = str(cleaned.get("title") or "").strip()
+        if not title or len(title) > 80 or _TITLE_SENTENCE_RE.search(title):
+            return False, "invalid_title", cleaned
+
+    if name == "meal_schedule.set":
+        meal_type = str(cleaned.get("meal_type") or "").strip().lower()
+        if meal_type not in {"breakfast", "lunch", "snack", "dinner"}:
+            return False, "invalid_meal_type", cleaned
+        cleaned["meal_type"] = meal_type
+
+    if name in {"plan.create", "plan.revise"}:
+        items = cleaned.get("items")
+        plan_text = str(cleaned.get("plan_text") or "").strip()
+        if not plan_text and not isinstance(items, list):
+            return False, "missing_plan", cleaned
+        if items is not None:
+            if not isinstance(items, list) or not items:
+                return False, "invalid_items", cleaned
+            normalized_items = []
+            for item in items:
+                if not isinstance(item, dict) or not str(item.get("title") or "").strip():
+                    return False, "invalid_items", cleaned
+                normalized = dict(item)
+                if normalized.get("date") and not _valid_date(normalized["date"]):
+                    return False, "invalid_date", cleaned
+                if cleaned.get("save_schedule"):
+                    if not normalized.get("date") or not normalized.get("time"):
+                        return False, "missing_schedule_time", cleaned
+                    from services.agent.time_parser import parse_indonesian_time
+
+                    parsed_time = parse_indonesian_time(str(normalized["time"]))
+                    if parsed_time.status != "ok":
+                        return False, "invalid_time", cleaned
+                    normalized["time"] = parsed_time.value
+                normalized_items.append(normalized)
+            cleaned["items"] = normalized_items
+
     if name in {"activity.create", "activity.update", "meal_schedule.set"} and cleaned.get("time"):
-        if not _TIME_RE.fullmatch(str(cleaned["time"])):
+        from services.agent.time_parser import parse_indonesian_time
+
+        parsed = parse_indonesian_time(str(cleaned["time"]))
+        if parsed.status != "ok":
             cleaned["time"] = ""
-            return False, "invalid_time", cleaned
+            return False, "invalid_time" if parsed.status == "invalid" else f"{parsed.status}_time", cleaned
+        cleaned["time"] = parsed.value
     if cleaned.get("date") and not _valid_date(cleaned["date"]):
         cleaned["date"] = ""
         return False, "invalid_date", cleaned
     if cleaned.get("start_date") and not _valid_date(cleaned["start_date"]):
         cleaned["start_date"] = ""
         return False, "invalid_date", cleaned
+
 
     if name in {"food.log", "food.correct"} and "items" in cleaned:
         items = cleaned["items"]

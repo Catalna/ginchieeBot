@@ -105,15 +105,16 @@ TOOL_REGISTRY: dict[str, dict] = {
         "description": "Buat jadwal/kegiatan baru.",
         "args": _schema({
             "title": _str(), "date": _str(), "time": _str(), "notes": _str()
-        }, ["title"]),
-        "required": ["title"],
+        }, ["title", "date", "time"]),
+        "required": ["title", "date", "time"],
         "requires_confirmation": True,
         "preview": "buat jadwal",
     },
     "activity.update": {
         "description": "Ubah jadwal/kegiatan yang sudah ada.",
         "args": _schema({
-            "target": _str(), "title": _str(), "date": _str(), "time": _str()
+            "target": _str(), "title": _str(), "date": _str(), "time": _str(),
+            "notes": _str(),
         }, ["target"]),
         "required": ["target"],
         "requires_confirmation": True,
@@ -135,8 +136,8 @@ TOOL_REGISTRY: dict[str, dict] = {
     },
     "meal_schedule.set": {
         "description": "Atur jadwal makan rutin.",
-        "args": _schema({"meal_type": _str(), "time": _str(), "enabled": _bool()}),
-        "required": [],
+        "args": _schema({"meal_type": _str(), "time": _str(), "enabled": _bool()}, ["meal_type", "time"]),
+        "required": ["meal_type", "time"],
         "requires_confirmation": True,
         "preview": "atur jadwal makan",
     },
@@ -181,7 +182,10 @@ TOOL_REGISTRY: dict[str, dict] = {
             "plan_text": _str(),
             "days": _number(),
             "start_date": _str(),
-            "items": _arr(_obj({"title": _str(), "kind": _str(), "time": _str()})),
+            "items": _arr(_obj({
+                "title": _str(), "kind": _str(), "date": _str(),
+                "time": _str(), "notes": _str(),
+            })),
             "save_schedule": _bool(),
         }),
         "required": [],
@@ -190,7 +194,15 @@ TOOL_REGISTRY: dict[str, dict] = {
     },
     "plan.revise": {
         "description": "Revisi draf rencana yang sedang aktif.",
-        "args": _schema({"change": _str(), "days": _number()}),
+        "args": _schema({
+            "change": _str(),
+            "days": _number(),
+            "plan_text": _str(),
+            "items": _arr(_obj({
+                "title": _str(), "kind": _str(), "date": _str(),
+                "time": _str(), "notes": _str(),
+            })),
+        }),
         "required": [],
         "requires_confirmation": True,
         "preview": "revisi rencana",

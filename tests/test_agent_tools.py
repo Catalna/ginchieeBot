@@ -8,6 +8,22 @@ from services.agent.tools import (
 
 
 class ToolRegistryTests(unittest.TestCase):
+    def test_activity_create_requires_valid_explicit_fields(self):
+        ok, error, _ = validate_tool_call(
+            "activity.create", {"title": "lari.", "date": "2026-12-11", "time": "07:00"}
+        )
+        self.assertFalse(ok)
+        self.assertEqual(error, "invalid_title")
+
+        ok, error, _ = validate_tool_call("activity.create", {"title": "lari"})
+        self.assertFalse(ok)
+        self.assertEqual(error, "missing_date")
+
+    def test_meal_schedule_requires_explicit_meal_and_time(self):
+        ok, error, _ = validate_tool_call("meal_schedule.set", {"meal_type": "breakfast"})
+        self.assertFalse(ok)
+        self.assertEqual(error, "missing_time")
+
     def test_read_tools_do_not_require_confirmation(self):
         self.assertFalse(TOOL_REGISTRY["time.local"]["requires_confirmation"])
 

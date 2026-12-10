@@ -38,6 +38,7 @@ def normalize_decision(
     function_calls: list[dict] | None = None,
     message: str = "",
     today: str = "",
+    snapshot: dict | None = None,
 ) -> dict:
     """Build a bounded decision from either JSON or native function calls."""
     payload = payload if isinstance(payload, dict) else {}
@@ -71,57 +72,80 @@ def normalize_decision(
 
     response = str(payload.get("response") or text or "").strip()
     understanding = str(payload.get("understanding") or "").strip()
+    prompt_text = str(message or payload.get("message") or text or "")
+    user_text = prompt_text.casefold()
+    verified_actions = []
+    invented_activity_title = False
+    ambiguous_target = False
+    for action in actions:
+        if (
+            action["tool"] in {"activity.create", "activity.update"}
+            and action["args"].get("title")
+            and prompt_text
+            and action["args"]["title"].casefold() not in user_text
+        ):
+            invented_activity_title = True
+            continue
+        if snapshot:
+            target_domains = {
+                "activity.update": "context.activities",
+                "activity.delete": "context.activities",
+                "activity.ask_done": "context.activities",
+                "food.correct": "context.food",
+                "food.delete": "context.food",
+            }
+            domain = target_domains.get(action["tool"])
+            if domain:
+                target = str(action["args"].get("target") or "")
+                match = re.fullmatch(r"(?:id:\s*)?(\d+)", target, re.I)
+                rows = snapshot.get(domain) or []
+                owned_ids = {str(row.get("id")) for row in rows if row.get("id") is not None}
+                if not match or match.group(1) not in owned_ids:
+                    ambiguous_target = True
+                    continue
+                row = next(row for row in rows if str(row.get("id")) == match.group(1))
+                action["args"]["display_target"] = str(
+                    row.get("title") or row.get("food_name") or row.get("id")
+                )
+            if action["tool"] == "preference.delete":
+                prefs = (
+                    ((snapshot.get("context.who") or {}).get("preferences") or {})
+                )
+                if action["args"].get("key") not in prefs:
+                    ambiguous_target = True
+                    continue
+        verified_actions.append(action)
+    actions = verified_actions
+    if (invented_activity_title or ambiguous_target) and not clarification:
+        clarification = {
+            "question": (
+                "Kegiatannya mau aku sebut apa? Tulis judul singkatnya ya."
+                if invented_activity_title
+                else "Catatan atau jadwal yang mana yang mau kamu ubah? Sebutkan judulnya atau detail yang membedakannya ya."
+            ),
+            "options": [],
+        }
     try:
         confidence = float(payload.get("confidence", 0.0))
     except (TypeError, ValueError):
         confidence = 0.0
 
-    # Deterministic safety net: an explicit reminder/schedule request that
-    # already carries a time must never degrade into a chat-only answer.
-    from bot.handlers.message_handler import _extract_date, _extract_time
-
-    prompt_text = str(message or payload.get("message") or text or "")
     if (
         not actions
         and not clarification
-        and re.search(r"(ingat(kan)?|agenda|jadwal|buatin|buatkan)", prompt_text, re.I)
-    ):
-        from datetime import date
-
-        local_today = str(payload.get("today") or "")[:10]
-        today = None
-        if local_today:
-            try:
-                from datetime import date as _date
-
-                today = _date.fromisoformat(local_today)
-            except ValueError:
-                today = None
-        if today is None:
-            today = date.today()
-        found_time = _extract_time(prompt_text)
-        found_date = _extract_date(prompt_text, today)
-        explicit_time = bool(re.search(
-            r"\b(jam|pukul)\s*\d|\b\d{1,2}[.:]\d{2}\b|pagi|siang|sore|malam",
+        and re.search(
+            r"\b(ingatkan|buatin|buatkan|atur|jadwalkan|tambahkan|catat)\b",
             prompt_text,
             re.I,
-        ))
-        if found_time and explicit_time:
-            title = re.split(
-                r"\b(jam|pukul|di)\b", prompt_text, maxsplit=1, flags=re.I
-            )[0].strip(" ,.!?")[:80]
-            actions.append({
-                "tool": "activity.create",
-                "args": {
-                    "title": title or "agenda",
-                    "date": found_date or today.isoformat(),
-                    "time": found_time,
-                },
-                "source": "user_request",
-                "reason": "deterministic safety net",
-            })
-            if not response:
-                response = "Oke, aku siapkan dulu agendanya. Konfirmasi ya sebelum aku simpan~"
+        )
+    ):
+        clarification = {
+            "question": (
+                "Aku nangkep kamu ingin mengatur agenda. Detail kegiatan atau "
+                "waktunya yang perlu aku pastikan apa ya?"
+            ),
+            "options": [],
+        }
 
     needs_confirmation = any(
         TOOL_REGISTRY.get(a["tool"], {}).get("requires_confirmation", False)
@@ -142,4 +166,5 @@ def normalize_decision(
         "kind": kind,
         "needs_confirmation": needs_confirmation,
         "confidence": confidence,
+        "claims_saved": bool(payload.get("claims_saved", False)),
     }

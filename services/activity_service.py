@@ -8,7 +8,7 @@ minutes" are correct for users outside Asia/Jakarta (WIB/WITA/WIT).
 """
 
 import logging
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from typing import Optional, Sequence, Union
 
 import pytz
@@ -163,6 +163,26 @@ async def get_today_activities(user_id: int) -> list:
         (user_id, day_start, day_end),
     ).fetchall()
     return [dict(r) for r in rows]
+
+
+async def get_activities_for_date(user_id: int, day: Union[str, date]) -> list[dict]:
+    """Return all activities on one user-local calendar date."""
+    tz_name = await _tz_for(user_id)
+    tz = pytz.timezone(tz_name)
+    local_day = date.fromisoformat(day) if isinstance(day, str) else day
+    day_start = tz.localize(datetime.combine(local_day, datetime.min.time()))
+    day_end = tz.localize(datetime.combine(local_day + timedelta(days=1), datetime.min.time()))
+
+    db = await get_db()
+    rows = await db.execute(
+        """
+        SELECT * FROM user_activities
+        WHERE user_id = $1 AND activity_dt >= $2 AND activity_dt < $3
+        ORDER BY activity_dt ASC
+        """,
+        (user_id, day_start, day_end),
+    ).fetchall()
+    return [dict(row) for row in rows]
 
 
 async def get_all_user_activities(user_id: int, limit: int = 20) -> list:

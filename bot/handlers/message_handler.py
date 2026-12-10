@@ -106,16 +106,38 @@ KEY_PENDING = "ginchiee_pending_confirm"
 KEY_DRAFT = "ginchiee_slots_draft"
 KEY_RANGE_CLARIFICATION = "ginchiee_range_clarification"
 KEY_AGENT_LEDGER = "ginchiee_agent_ledger"
+KEY_AGENT_STATE = "ginchiee_agent_state"
 
 _SAVED_CLAIM_RE = re.compile(
     r"(aku|saya)\s+(simpan|menyimpan|tersimpan|sudah\s+simpan)"
-    r"|tersimpan\s+sekarang|sudah\s+kusimpan|berhasil\s+disimpan",
+    r"|tersimpan\s+sekarang|sudah\s+kusimpan|berhasil\s+disimpan"
+    r"|\b(berhasil|sudah|telah)\b.{0,40}\b(disimpan|dicatat|tercatat|"
+    r"dihapus|diubah|dibuat|diatur|menghapus|menyimpan|mencatat|mengubah|atur)\b"
+    r"|\b(aku|saya)\s+(sudah\s+)?(menghapus|mengubah|mencatat|membuat|mengatur)\b",
     re.IGNORECASE,
 )
 
 
 def _claims_saved(text: str) -> bool:
     return bool(_SAVED_CLAIM_RE.search(str(text or "")))
+
+
+def _record_confirmed_plan(state: dict, result: dict) -> None:
+    failed_tools = {
+        str(item).split(":", 1)[0] for item in result.get("failed") or []
+    }
+    for action in result.get("actions") or []:
+        tool = action.get("tool")
+        if tool not in {"plan.create", "plan.revise"} or tool in failed_tools:
+            continue
+        args = action.get("args") or {}
+        state["draft"] = {
+            "kind": "plan",
+            "plan_text": str(args.get("plan_text") or ""),
+            "items": args.get("items") or [],
+            "save_schedule": bool(args.get("save_schedule")),
+            "updated_at": time.time(),
+        }
 
 #: Questions used to collect missing activity slots.
 SLOT_QUESTIONS = {
@@ -264,22 +286,66 @@ async def handle_edit_answer(update, context, user_id: int, text: str) -> bool:
 
 
 async def _try_agent_turn(update, context, user_id: int, text: str, ai_service) -> bool:
-    """Let the bounded agent own this turn when available and no draft owns it."""
+    """Handle a free-text turn without falling through to legacy writes."""
     if not hasattr(ai_service, "agent_decide"):
-        return False
-    if KEY_DRAFT in context.user_data or KEY_RANGE_CLARIFICATION in context.user_data:
-        return False
-    if context.user_data.get(KEY_PENDING):
         return False
     try:
         from services.agent.service import AgentService
+        from services.agent.confirmation import classify_confirmation
+        from services.agent.state import ensure_agent_state
 
         agent = AgentService(ai_service)
-        ledger = context.user_data.get(KEY_AGENT_LEDGER)
+        state = ensure_agent_state(context.user_data)
+        ledger = state["ledger"]
+        agent.ledger = ledger
         if ledger is not None:
-            agent.ledger = ledger
-        result = await agent.turn(user_id, text)
-        context.user_data[KEY_AGENT_LEDGER] = agent.ledger
+            confirmation = classify_confirmation(text)
+            if (
+                confirmation
+                and state["phase"] == "PROPOSED"
+                and user_id in ledger.entries
+            ):
+                if confirmation == "no":
+                    entry = ledger.entries.get(user_id) or {}
+                    cancelled = ledger.consume(
+                        user_id,
+                        str(entry.get("token") or ""),
+                        int(entry.get("revision") or 0),
+                        "no",
+                    )
+                    reply = (
+                        "oke, nggak aku lakukan ya"
+                        if cancelled
+                        else "konfirmasi ini sudah kedaluwarsa. Ajukan lagi ya."
+                    )
+                else:
+                    result = await ledger.execute_latest(user_id, "yes")
+                    if not result["executed"]:
+                        reply = "konfirmasi ini sudah kedaluwarsa atau bukan proposal terbaru. Ajukan lagi ya."
+                    else:
+                        parts = []
+                        if result["ok"]:
+                            parts.append("✅ berhasil: " + ", ".join(result["ok"]))
+                        if result["failed"]:
+                            parts.append("⚠️ gagal: " + ", ".join(result["failed"]))
+                        reply = "\n".join(parts) or "oke, selesai~"
+                        _record_confirmed_plan(state, result)
+                await update.message.reply_text(reply)
+                await _remember(user_id, text, reply)
+                state.update(phase="IDLE", proposal=None, clarification=None)
+                return True
+        state_context = (
+            {
+                key: state.get(key)
+                for key in ("phase", "draft", "clarification", "started_at")
+            }
+            if state["phase"] == "CLARIFYING" or state.get("draft") else None
+        )
+        result = await agent.turn(
+            user_id, text, conversation_state=state_context
+        )
+        state["ledger"] = agent.ledger
+        previous_phase = state["phase"]
         kind = result.get("kind")
         reply = result.get("response") or "oke~"
         markup = None
@@ -297,17 +363,44 @@ async def _try_agent_turn(update, context, user_id: int, text: str, ai_service) 
             ]])
         elif kind == "clarification":
             reply = str((result.get("clarification") or {}).get("question") or reply)
-        if _claims_saved(reply):
-            reply = (
-                "Aku belum menyimpan apa pun ya—tunggu konfirmasi tombolnya dulu 🌸\n\n"
-                + reply
-            )
+        state["phase"] = (
+            "PROPOSED" if kind == "proposal"
+            else "CLARIFYING" if kind == "clarification"
+            else "IDLE"
+        )
+        state["proposal"] = (
+            {
+                key: result.get(key)
+                for key in ("token", "revision", "preview")
+            }
+            if kind == "proposal" else None
+        )
+        state["clarification"] = (
+            result.get("clarification") if kind == "clarification" else None
+        )
+        if kind == "clarification":
+            if previous_phase != "CLARIFYING":
+                state["started_at"] = time.time()
+            state["draft"] = result.get("draft") or state.get("draft") or {
+                "original_request": text
+            }
+        else:
+            state["draft"] = None
+        model_response = str(result.get("response") or "")
+        if (
+            (result.get("claims_saved") or _claims_saved(model_response))
+            and kind != "proposal"
+        ):
+            reply = "Aku belum menyimpan apa pun ya—tunggu konfirmasi dulu 🌸"
         await update.message.reply_text(reply, reply_markup=markup)
         await _remember(user_id, text, reply)
         return True
     except Exception:
-        logger.exception("Agent turn failed; falling back to legacy routing")
-        return False
+        logger.exception("Agent turn failed")
+        await update.message.reply_text(
+            "Maaf, aku lagi gagal memproses pesan ini. Belum ada perubahan data yang dibuat; coba lagi ya."
+        )
+        return True
 
 
 async def handle_agent_confirm(update, context) -> None:
@@ -329,21 +422,28 @@ async def handle_agent_confirm(update, context) -> None:
     user_id = update.effective_user.id if update.effective_user else None
     if user_id is None:
         return
+    if decision not in {"yes", "no"}:
+        await query.edit_message_text("konfirmasinya sudah kadaluarsa. mau kita buat lagi?")
+        return
 
-    ledger = context.user_data.get(KEY_AGENT_LEDGER)
-    if ledger is None:
-        from services.agent.confirmation import ConfirmationLedger
+    from services.agent.state import ensure_agent_state
 
-        ledger = ConfirmationLedger()
-        context.user_data[KEY_AGENT_LEDGER] = ledger
+    state = ensure_agent_state(context.user_data)
+    ledger = state["ledger"]
     if decision != "yes":
-        ledger.consume(user_id, token, revision, "no")
-        await query.edit_message_text("oke, nggak aku lakukan ya")
+        cancelled = ledger.consume(user_id, token, revision, "no")
+        if cancelled:
+            state.update(phase="IDLE", proposal=None, clarification=None)
+            await query.edit_message_text("oke, nggak aku lakukan ya")
+        else:
+            await query.edit_message_text("konfirmasinya sudah kadaluarsa. mau kita buat lagi?")
         return
     result = await ledger.execute(user_id, token, revision, "yes")
     if not result["executed"]:
         await query.edit_message_text("konfirmasinya sudah kadaluarsa. mau kita buat lagi?")
         return
+    state.update(phase="IDLE", proposal=None, clarification=None)
+    _record_confirmed_plan(state, result)
     lines = []
     if result["ok"]:
         lines.append("✅ berhasil: " + ", ".join(result["ok"]))
@@ -384,6 +484,15 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
         )
     except Exception as exc:
         logger.debug("Failed to send typing action: %s", exc)
+
+    # All ordinary text belongs to the agent. Legacy drafts/router remain only
+    # for compatibility with command-specific helpers and are never fallbacks.
+    if await _try_agent_turn(update, context, user_id, text, ai_service):
+        return
+    await update.message.reply_text(
+        "Aku lagi belum bisa menjalankan agent dengan aman. Belum ada perubahan data yang dibuat."
+    )
+    return
 
     # An explicit nickname request always wins over any stale draft. It must
     # never be swallowed as the answer to an old "jam berapa?" question.

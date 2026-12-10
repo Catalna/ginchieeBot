@@ -13,7 +13,9 @@ class DecisionTests(unittest.TestCase):
 
     def test_proposal_from_actions(self):
         d = normalize_decision({"response": "mau disimpan?", "actions": [
-            {"tool": "activity.create", "args": {"title": "lari"}}
+            {"tool": "activity.create", "args": {
+                "title": "lari", "date": "2026-12-11", "time": "07:00"
+            }}
         ]})
         self.assertEqual(d["kind"], "proposal")
         self.assertTrue(d["needs_confirmation"])
@@ -22,13 +24,17 @@ class DecisionTests(unittest.TestCase):
     def test_unknown_tool_is_dropped(self):
         d = normalize_decision({"actions": [
             {"tool": "tool.bad", "args": {}},
-            {"tool": "activity.create", "args": {"title": "lari"}},
+            {"tool": "activity.create", "args": {
+                "title": "lari", "date": "2026-12-11", "time": "07:00"
+            }},
         ]})
         self.assertEqual(len(d["actions"]), 1)
 
     def test_function_call_parts(self):
-        d = normalize_decision(None, text="mau disimpan?", function_calls=[
-            {"name": "activity.create", "args": {"title": "lari"}}
+        d = normalize_decision(None, text="mau disimpan?", message="buat jadwal lari besok", function_calls=[
+            {"name": "activity.create", "args": {
+                "title": "lari", "date": "2026-12-11", "time": "07:00"
+            }}
         ])
         self.assertEqual(d["kind"], "proposal")
 

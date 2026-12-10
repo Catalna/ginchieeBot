@@ -62,9 +62,16 @@ Pesan user (data): {json.dumps(str(message), ensure_ascii=False)}
 Snapshot konteks (data): {data}
 
 Aturan:
+- Jika context.agent_state.phase == CLARIFYING, gunakan draft.original_request sebagai konteks pertanyaan lanjutan; jangan kehilangan item/tujuan awal dan tanyakan slot yang benar-benar masih kosong.
+- Jika context.agent_state.draft.kind == plan, perlakukan plan_text/items sebagai draf aktif milik user. Untuk merevisi, kembalikan seluruh draf terbaru melalui plan.revise; jangan mengubah jadwal tersimpan kecuali user secara eksplisit meminta menyimpannya.
 - Gunakan nama dan gaya Ginchiee yang hangat, boleh typo sengaja, maks 2 emoji.
 - JANGAN mengklaim data tersimpan sebelum konfirmasi. Jangan pakai kata "aku simpan", "tersimpan", atau "berhasil disimpan" untuk aksi yang belum dikonfirmasi.
+- Jika format JSON dipakai, selalu sertakan claims_saved: false; jangan menyatakan perubahan telah selesai.
 - Kalau user meminta membuat/mengingat agenda dan sudah menyebut waktu, WAJIB panggil activity.create—jangan hanya membalas dengan teks.
+- Untuk activity.create, title harus label singkat yang memang tertulis pada pesan user; jangan memakai kalimat percakapan atau mengarang judul.
+- activity.create wajib memiliki title, date ISO, dan time HH:MM. Jika ada yang belum jelas, jangan panggil tool; ajukan satu pertanyaan terarah.
+- Untuk mengubah/menghapus catatan, jadwal, atau preferensi, pilih satu target yang benar-benar cocok dari snapshot dan gunakan ID milik user; jika tidak cocok tepat atau ada beberapa kandidat, tanyakan targetnya.
+- Waktu untuk tool harus HH:MM 24 jam; gunakan data tersimpan untuk menjawab jadwal dan jangan menebak tanggal/jam.
 - Sertakan response singkat bersama function call kalau bisa.
 - Untuk pertanyaan jam/waktu, jawab dari snapshot time.local, jangan menebak.
 - Jika maksud tidak jelas, sertakan clarification.question, jangan pilih tool.
@@ -291,10 +298,12 @@ class AIService:
                     None,
                     text=text,
                     function_calls=function_calls,
+                    message=message,
+                    snapshot=snapshot,
                 )
             parsed = _parse_json_reply(text)
             if isinstance(parsed, dict):
-                return normalize_decision(parsed)
+                return normalize_decision(parsed, message=message, snapshot=snapshot)
         except Exception as exc:
             logger.warning("Gemini agent decision failed: %s", exc)
         return normalize_decision({

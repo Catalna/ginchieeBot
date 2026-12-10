@@ -1,10 +1,111 @@
 import unittest
 from unittest.mock import AsyncMock, patch
 
-from services.agent.confirmation import ConfirmationLedger
+from services.agent.confirmation import ConfirmationLedger, classify_confirmation
 
 
 class LedgerTests(unittest.IsolatedAsyncioTestCase):
+    def test_preview_shows_the_actual_change_details(self):
+        preview = ConfirmationLedger.render_preview([
+            {
+                "tool": "activity.create",
+                "args": {
+                    "title": "Jogging",
+                    "date": "2026-12-11",
+                    "time": "06:00",
+                },
+            },
+            {
+                "tool": "food.log",
+                "args": {"items": [{"food": "nasi", "grams": 150}]},
+            },
+        ])
+
+        self.assertIn("Jogging", preview)
+        self.assertIn("2026-12-11", preview)
+        self.assertIn("06:00", preview)
+        self.assertIn("nasi", preview)
+        self.assertIn("150 g", preview)
+
+    async def test_activity_update_dispatches_to_user_scoped_service(self):
+        from services import activity_service
+
+        with patch.object(activity_service, "get_activity_by_id", new_callable=AsyncMock, return_value={
+            "title": "jogging", "activity_dt": "2026-12-11T07:00:00"
+        }), patch.object(activity_service, "update_activity", new_callable=AsyncMock, return_value={"title": "lari"}) as update:
+            from services.agent.confirmation import execute_action
+            result = await execute_action(
+                123,
+                "activity.update",
+                {"target": "42", "title": "lari", "time": "18:00"},
+            )
+
+        update.assert_awaited_once()
+        self.assertEqual(update.await_args.args[0:2], (42, 123))
+        self.assertEqual(result, "jadwal lari diubah")
+
+    async def test_food_delete_uses_user_scoped_log_id(self):
+        from services import nutrition_service
+
+        with patch.object(nutrition_service, "delete_food_log", new_callable=AsyncMock, return_value={
+            "id": 17, "food_name": "nasi"
+        }) as delete:
+            from services.agent.confirmation import execute_action
+            result = await execute_action(123, "food.delete", {"target": "17"})
+
+        delete.assert_awaited_once_with(123, 17)
+        self.assertEqual(result, "catatan nasi dihapus")
+
+    async def test_food_correction_replaces_owned_log_atomically(self):
+        from services import nutrition_service
+
+        with patch.object(nutrition_service, "replace_food_log", new_callable=AsyncMock, return_value=[{"id": 20}]) as replace:
+            from services.agent.confirmation import execute_action
+            result = await execute_action(
+                123,
+                "food.correct",
+                {"target": "17", "items": [{"food": "nasi", "grams": 150}]},
+            )
+
+        replace.assert_awaited_once()
+        self.assertEqual(replace.await_args.args[0:2], (123, 17))
+        self.assertEqual(replace.await_args.args[2][0].food_name, "nasi")
+        self.assertEqual(result, "catatan makanan dikoreksi")
+
+    async def test_missing_activity_delete_is_not_reported_as_success(self):
+        from services import activity_service
+
+        with patch.object(activity_service, "delete_activity", new_callable=AsyncMock, return_value=False):
+            from services.agent.confirmation import execute_action
+            with self.assertRaisesRegex(ValueError, "tidak ditemukan"):
+                await execute_action(123, "activity.delete", {"target": "42"})
+
+    def test_confirmation_vocabulary_is_exact_and_normalized(self):
+        for text in ("Boleh!", " iya ", "Oke", "Sip", "Setuju"):
+            with self.subTest(text=text):
+                self.assertEqual(classify_confirmation(text), "yes")
+        for text in ("Batal", "ga jadi", "Tidak", "jangan"):
+            with self.subTest(text=text):
+                self.assertEqual(classify_confirmation(text), "no")
+        self.assertIsNone(classify_confirmation("iya, tapi ganti jamnya"))
+
+    async def test_execute_latest_proposal_by_text_confirmation(self):
+        ledger = ConfirmationLedger()
+        entry = ledger.create(123, [{
+            "tool": "activity.create",
+            "args": {"title": "lari", "date": "2026-12-11", "time": "07:00"},
+        }])
+        with patch(
+            "services.agent.confirmation.execute_action",
+            new_callable=AsyncMock,
+            return_value="jadwal tersimpan",
+        ) as action:
+            result = await ledger.execute_latest(123, "yes")
+
+        self.assertTrue(result["executed"])
+        action.assert_awaited_once()
+        self.assertNotIn(123, ledger.entries)
+
     async def test_latest_revision_only(self):
         ledger = ConfirmationLedger()
         entry = ledger.create(123, [])
@@ -37,6 +138,14 @@ class LedgerTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(result["executed"])
         action.assert_not_awaited()
         self.assertNotIn(123, ledger.entries)
+
+    async def test_stale_cancel_cannot_remove_newer_proposal(self):
+        ledger = ConfirmationLedger()
+        old = ledger.create(123, [])
+        new = ledger.create(123, [])
+
+        self.assertFalse(ledger.consume(123, old["token"], old["revision"], "no"))
+        self.assertEqual(ledger.entries[123]["token"], new["token"])
 
     async def test_execute_only_after_consume(self):
         ledger = ConfirmationLedger()

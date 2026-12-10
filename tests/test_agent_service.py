@@ -5,6 +5,102 @@ from services.agent.service import AgentService
 
 
 class AgentServiceTests(unittest.IsolatedAsyncioTestCase):
+    async def test_agenda_question_reads_all_rows_for_requested_day(self):
+        activities = [
+            {"id": i, "title": f"event-{i}", "activity_dt": f"2026-12-11T0{i}:00:00+07:00"}
+            for i in range(1, 7)
+        ]
+        read_day = AsyncMock(return_value=activities)
+        ai = AsyncMock()
+        ai.agent_decide.return_value = {"response": "jadwalnya jam berapa?", "actions": []}
+
+        result = await AgentService(ai).turn(
+            123,
+            "Besok ada jadwal apa saja?",
+            deps={
+                "today": AsyncMock(return_value="2026-12-10"),
+                "activities_for_day": read_day,
+            },
+        )
+
+        read_day.assert_awaited_once_with(123, "2026-12-11")
+        self.assertIn("event-6", result["response"])
+
+    async def test_clarification_draft_is_injected_into_next_turn_context(self):
+        ai = AsyncMock()
+        ai.agent_decide.return_value = {"response": "jam berapa?", "actions": []}
+        state = {
+            "phase": "CLARIFYING",
+            "draft": {"original_request": "buat jadwal jogging dan makan besok"},
+            "clarification": {"question": "Jam berapa?"},
+        }
+
+        await AgentService(ai).turn(123, "jam 6 pagi", snapshot={}, conversation_state=state)
+
+        snapshot = ai.agent_decide.await_args.args[1]
+        self.assertEqual(snapshot["context.agent_state"]["draft"], state["draft"])
+
+    async def test_agenda_report_uses_stored_activity_datetime(self):
+        ai = AsyncMock()
+        ai.agent_decide.return_value = {
+            "response": "Agenda kamu jam enam pagi.",
+            "actions": [{"tool": "context.activities", "args": {}}],
+        }
+        snapshot = {
+            "time.local": "11 Dec 2026 07:00",
+            "context.today": "2026-12-10",
+            "context.who": {"user": {"timezone": "Asia/Jakarta"}},
+            "context.activities": [{
+                "title": "Jogging",
+                "activity_dt": "2026-12-11T06:00:00+07:00",
+            }],
+            "context.food": [],
+            "context.nutrition": {},
+            "context.conversation": [],
+        }
+        result = await AgentService(ai).turn(
+            123,
+            "Besok ada jadwal apa saja?",
+            snapshot=snapshot,
+            deps={
+                "activities_for_day": AsyncMock(return_value=snapshot["context.activities"])
+            },
+        )
+
+        self.assertIn("06:00", result["response"])
+        self.assertNotIn("jam enam pagi", result["response"])
+
+    async def test_agenda_query_cannot_turn_into_a_write_proposal(self):
+        ai = AsyncMock()
+        ai.agent_decide.return_value = {
+            "response": "Aku akan membuat agenda besok.",
+            "actions": [{
+                "tool": "activity.create",
+                "args": {
+                    "title": "agenda besok",
+                    "date": "2026-12-11",
+                    "time": "08:00",
+                },
+            }],
+        }
+        snapshot = {
+            "context.today": "2026-12-10",
+            "context.who": {"user": {"timezone": "Asia/Jakarta"}},
+            "context.activities": [],
+        }
+
+        result = await AgentService(ai).turn(
+            123,
+            "Besok ada jadwal apa saja?",
+            snapshot=snapshot,
+            deps={"activities_for_day": AsyncMock(return_value=[])},
+        )
+
+        self.assertEqual(result["kind"], "answer")
+        self.assertFalse(result["needs_confirmation"])
+        self.assertEqual(result["actions"], [])
+        self.assertIn("belum ada agenda tersimpan", result["response"].lower())
+
     async def test_turn_uses_one_llm_call(self):
         ai = AsyncMock()
         ai.agent_decide.return_value = {"response": "halo", "actions": []}
