@@ -177,7 +177,7 @@ async def start_plan(
     else:
         echo = (
             f"oke, aku tangkep kamu mau {len(items)} bagian: {titles}.\n"
-            "aku susun dulu rencana mingguannya, lalu kita isi detailnya satu per satu ya ✨"
+            "aku susun dulu rencananya, lalu kita isi detailnya satu per satu ya ✨"
         )
     await update.message.reply_text(echo)
     await _advance(update, context, user_id, plan)
@@ -307,6 +307,20 @@ async def handle_plan_revision(
         return True
 
     result = await ai_service.revise_plan(text, plan)
+    if result.get("status") == "updated" and isinstance(result.get("plan"), dict):
+        from services.date_range import detect_repeat
+
+        range_spec = detect_repeat(text)
+        if range_spec and not range_spec.get("ambiguity"):
+            today = await _today_for(user_id)
+            from bot.handlers.message_handler import _extract_date
+
+            start_date = _extract_date(str(range_spec.get("start_text") or "besok"), today)
+            if start_date:
+                result["plan"]["repeat"] = {
+                    "days": int(range_spec["days"]),
+                    "start_date": start_date,
+                }
     status = result.get("status")
     if status == "unrelated":
         return False

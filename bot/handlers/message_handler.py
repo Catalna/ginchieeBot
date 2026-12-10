@@ -252,6 +252,87 @@ async def handle_edit_answer(update, context, user_id: int, text: str) -> bool:
     return True
 
 
+async def _try_agent_turn(update, context, user_id: int, text: str, ai_service) -> bool:
+    """Let the bounded agent own this turn when available and no draft owns it."""
+    if not hasattr(ai_service, "agent_decide"):
+        return False
+    if KEY_DRAFT in context.user_data or KEY_RANGE_CLARIFICATION in context.user_data:
+        return False
+    if context.user_data.get(KEY_PENDING):
+        return False
+    try:
+        from services.agent.service import AgentService
+
+        result = await AgentService(ai_service).turn(user_id, text)
+        kind = result.get("kind")
+        reply = result.get("response") or "oke~"
+        markup = None
+        if kind == "proposal":
+            token = str(result.get("token") or "")
+            revision = int(result.get("revision") or 1)
+            reply = str(result.get("preview") or reply)
+            markup = InlineKeyboardMarkup([[
+                InlineKeyboardButton(
+                    "✅ konfirmasi", callback_data=f"agent:{token}:{revision}:yes"
+                ),
+                InlineKeyboardButton(
+                    "❌ batal", callback_data=f"agent:{token}:{revision}:no"
+                ),
+            ]])
+        elif kind == "clarification":
+            reply = str((result.get("clarification") or {}).get("question") or reply)
+        await update.message.reply_text(reply, reply_markup=markup)
+        await _remember(user_id, text, reply)
+        return True
+    except Exception:
+        logger.exception("Agent turn failed; falling back to legacy routing")
+        return False
+
+
+async def handle_agent_confirm(update, context) -> None:
+    """Confirm or cancel the latest agent proposal."""
+    query = update.callback_query
+    if query is None:
+        return
+    await query.answer()
+    parts = (query.data or "").split(":")
+    if len(parts) != 4:
+        await query.edit_message_text("konfirmasinya sudah kadaluarsa. mau kita buat lagi?")
+        return
+    _, token, revision_text, decision = parts
+    try:
+        revision = int(revision_text)
+    except ValueError:
+        await query.edit_message_text("konfirmasinya sudah kadaluarsa. mau kita buat lagi?")
+        return
+    user_id = update.effective_user.id if update.effective_user else None
+    if user_id is None:
+        return
+
+    from services.agent.service import AgentService
+
+    ledger = getattr(context.bot_data.get("agent_ledger"), "ledger", None)
+    if ledger is None:
+        agent = AgentService(context.bot_data["ai_service"])
+        context.bot_data["agent_ledger"] = agent
+        ledger = agent.ledger
+    if decision != "yes":
+        ledger.consume(user_id, token, revision, "no")
+        await query.edit_message_text("oke, nggak aku lakukan ya")
+        return
+    result = await ledger.execute(user_id, token, revision, "yes")
+    if not result["executed"]:
+        await query.edit_message_text("konfirmasinya sudah kadaluarsa. mau kita buat lagi?")
+        return
+    lines = []
+    if result["ok"]:
+        lines.append("✅ berhasil: " + ", ".join(result["ok"]))
+    if result["failed"]:
+        lines.append("⚠️ gagal: " + ", ".join(result["failed"]))
+    await query.edit_message_text("\n".join(lines) or "oke, selesai~")
+    await _remember(user_id, "[konfirmasi agent]", "\n".join(lines))
+
+
 async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not update.effective_user or not update.message:
         return
@@ -342,6 +423,11 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
                 return
         elif await handle_plan_answer(update, context, user_id, text):
             return
+
+    if context.user_data.get(KEY_PLAN):
+        pass
+    elif await _try_agent_turn(update, context, user_id, text, ai_service):
+        return
 
     draft = context.user_data.get(KEY_DRAFT)
 

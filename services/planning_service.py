@@ -111,4 +111,16 @@ def apply_plan_revision(
     revised["items"] = items
     revised["revision"] = int(current_plan.get("revision") or 0) + 1
     revised["token"] = ""
+    raw_repeat = response.get("repeat")
+    if isinstance(raw_repeat, dict):
+        from services.date_range import detect_repeat
+
+        days = raw_repeat.get("days")
+        start_text = str(raw_repeat.get("start_text") or "")
+        spec = detect_repeat(start_text) or detect_repeat(f"{days} hari ke depan")
+        if spec and not spec.get("ambiguity") and 2 <= int(spec["days"]) <= 30:
+            revised["repeat"] = {
+                "days": int(spec["days"]),
+                "start_text": start_text or str(spec["start_text"]),
+            }
     return {"status": "updated", "plan": revised, "question": ""}

@@ -85,6 +85,7 @@ from bot.handlers.checkin_handler import build_checkin_handlers
 from bot.handlers.food_handler import build_food_handlers
 from bot.handlers.help_handler import build_help_handlers
 from bot.handlers.message_handler import (
+    handle_agent_confirm,
     handle_confirm_callback,
     handle_done_callback,
     handle_message,
@@ -293,6 +294,7 @@ def build_app() -> Application:
 
     # Inline buttons: confirmations for data-changing actions, plus the
     # per-activity done/delete buttons.
+    app.add_handler(CallbackQueryHandler(handle_agent_confirm, pattern=r"^agent:"))
     app.add_handler(CallbackQueryHandler(handle_confirm_callback, pattern=r"^confirm:"))
     app.add_handler(CallbackQueryHandler(handle_done_callback, pattern=r"^done:"))
     app.add_handler(CallbackQueryHandler(handle_undone_callback, pattern=r"^undone:"))
