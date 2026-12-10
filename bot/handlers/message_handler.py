@@ -105,6 +105,17 @@ CONFIRM_TTL_MINUTES = 10
 KEY_PENDING = "ginchiee_pending_confirm"
 KEY_DRAFT = "ginchiee_slots_draft"
 KEY_RANGE_CLARIFICATION = "ginchiee_range_clarification"
+KEY_AGENT_LEDGER = "ginchiee_agent_ledger"
+
+_SAVED_CLAIM_RE = re.compile(
+    r"(aku|saya)\s+(simpan|menyimpan|tersimpan|sudah\s+simpan)"
+    r"|tersimpan\s+sekarang|sudah\s+kusimpan|berhasil\s+disimpan",
+    re.IGNORECASE,
+)
+
+
+def _claims_saved(text: str) -> bool:
+    return bool(_SAVED_CLAIM_RE.search(str(text or "")))
 
 #: Questions used to collect missing activity slots.
 SLOT_QUESTIONS = {
@@ -263,7 +274,12 @@ async def _try_agent_turn(update, context, user_id: int, text: str, ai_service) 
     try:
         from services.agent.service import AgentService
 
-        result = await AgentService(ai_service).turn(user_id, text)
+        agent = AgentService(ai_service)
+        ledger = context.user_data.get(KEY_AGENT_LEDGER)
+        if ledger is not None:
+            agent.ledger = ledger
+        result = await agent.turn(user_id, text)
+        context.user_data[KEY_AGENT_LEDGER] = agent.ledger
         kind = result.get("kind")
         reply = result.get("response") or "oke~"
         markup = None
@@ -281,6 +297,11 @@ async def _try_agent_turn(update, context, user_id: int, text: str, ai_service) 
             ]])
         elif kind == "clarification":
             reply = str((result.get("clarification") or {}).get("question") or reply)
+        if _claims_saved(reply):
+            reply = (
+                "Aku belum menyimpan apa pun ya—tunggu konfirmasi tombolnya dulu 🌸\n\n"
+                + reply
+            )
         await update.message.reply_text(reply, reply_markup=markup)
         await _remember(user_id, text, reply)
         return True
@@ -309,13 +330,12 @@ async def handle_agent_confirm(update, context) -> None:
     if user_id is None:
         return
 
-    from services.agent.service import AgentService
-
-    ledger = getattr(context.bot_data.get("agent_ledger"), "ledger", None)
+    ledger = context.user_data.get(KEY_AGENT_LEDGER)
     if ledger is None:
-        agent = AgentService(context.bot_data["ai_service"])
-        context.bot_data["agent_ledger"] = agent
-        ledger = agent.ledger
+        from services.agent.confirmation import ConfirmationLedger
+
+        ledger = ConfirmationLedger()
+        context.user_data[KEY_AGENT_LEDGER] = ledger
     if decision != "yes":
         ledger.consume(user_id, token, revision, "no")
         await query.edit_message_text("oke, nggak aku lakukan ya")

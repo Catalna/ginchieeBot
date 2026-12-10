@@ -5,6 +5,7 @@ Both native Gemini function calls and JSON fallback produce the same shape:
  confidence, sources}.
 """
 
+import re
 from typing import Any
 
 from services.agent.tools import TOOL_REGISTRY, validate_tool_call
@@ -35,6 +36,8 @@ def normalize_decision(
     *,
     text: str = "",
     function_calls: list[dict] | None = None,
+    message: str = "",
+    today: str = "",
 ) -> dict:
     """Build a bounded decision from either JSON or native function calls."""
     payload = payload if isinstance(payload, dict) else {}
@@ -72,6 +75,53 @@ def normalize_decision(
         confidence = float(payload.get("confidence", 0.0))
     except (TypeError, ValueError):
         confidence = 0.0
+
+    # Deterministic safety net: an explicit reminder/schedule request that
+    # already carries a time must never degrade into a chat-only answer.
+    from bot.handlers.message_handler import _extract_date, _extract_time
+
+    prompt_text = str(message or payload.get("message") or text or "")
+    if (
+        not actions
+        and not clarification
+        and re.search(r"(ingat(kan)?|agenda|jadwal|buatin|buatkan)", prompt_text, re.I)
+    ):
+        from datetime import date
+
+        local_today = str(payload.get("today") or "")[:10]
+        today = None
+        if local_today:
+            try:
+                from datetime import date as _date
+
+                today = _date.fromisoformat(local_today)
+            except ValueError:
+                today = None
+        if today is None:
+            today = date.today()
+        found_time = _extract_time(prompt_text)
+        found_date = _extract_date(prompt_text, today)
+        explicit_time = bool(re.search(
+            r"\b(jam|pukul)\s*\d|\b\d{1,2}[.:]\d{2}\b|pagi|siang|sore|malam",
+            prompt_text,
+            re.I,
+        ))
+        if found_time and explicit_time:
+            title = re.split(
+                r"\b(jam|pukul|di)\b", prompt_text, maxsplit=1, flags=re.I
+            )[0].strip(" ,.!?")[:80]
+            actions.append({
+                "tool": "activity.create",
+                "args": {
+                    "title": title or "agenda",
+                    "date": found_date or today.isoformat(),
+                    "time": found_time,
+                },
+                "source": "user_request",
+                "reason": "deterministic safety net",
+            })
+            if not response:
+                response = "Oke, aku siapkan dulu agendanya. Konfirmasi ya sebelum aku simpan~"
 
     needs_confirmation = any(
         TOOL_REGISTRY.get(a["tool"], {}).get("requires_confirmation", False)

@@ -109,7 +109,11 @@ class AgentService:
         deps = deps if deps is not None else _default_deps()
         snapshot = snapshot if snapshot is not None else await self._snapshot(user_id, deps)
         raw = await self.ai.agent_decide(message, snapshot)
-        decision = normalize_decision(raw)
+        decision = normalize_decision(
+            raw,
+            message=message,
+            today=str(snapshot.get("context.today") or ""),
+        )
         result = {**decision, "snapshot": snapshot, "user_id": user_id}
 
         if decision["needs_confirmation"]:
