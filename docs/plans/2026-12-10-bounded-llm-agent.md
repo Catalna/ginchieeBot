@@ -31,7 +31,7 @@
 - Create: `services/agent/tools.py`
 - Test: `tests/test_agent_tools.py`
 
-- [ ] **Step 1: Write failing tests for tool registry contract**
+- [x] **Step 1: Write failing tests for tool registry contract**
 
 ```python
 import unittest
@@ -76,12 +76,12 @@ class ToolRegistryTests(unittest.TestCase):
         self.assertEqual(names, set(TOOL_REGISTRY))
 ```
 
-- [ ] **Step 2: Run tests to verify they fail**
+- [x] **Step 2: Run tests to verify they fail**
 
 Run: `.\.venv\Scripts\python.exe -m unittest tests.test_agent_tools -v`
 Expected: FAIL because `services.agent` does not exist.
 
-- [ ] **Step 3: Implement tool registry**
+- [x] **Step 3: Implement tool registry**
 
 Create `services/agent/__init__.py` empty.
 
@@ -92,12 +92,12 @@ Create `services/agent/tools.py` with:
 - `validate_tool_call(name, args) -> (bool, str, cleaned)` using `datetime.date.fromisoformat` and `re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d")`.
 - `build_function_declarations()` returns `types.FunctionDeclaration` objects using `types.Schema` with string/boolean/object fields.
 
-- [ ] **Step 4: Run tests to verify they pass**
+- [x] **Step 4: Run tests to verify they pass**
 
 Run: `.\.venv\Scripts\python.exe -m unittest tests.test_agent_tools -v`
 Expected: OK.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add services/agent tests/test_agent_tools.py
@@ -112,7 +112,7 @@ git commit -m "feat: add bounded agent tool registry"
 - Create: `services/agent/decision.py`
 - Test: `tests/test_agent_decision.py`
 
-- [ ] **Step 1: Write failing tests**
+- [x] **Step 1: Write failing tests**
 
 ```python
 import unittest
@@ -145,22 +145,22 @@ class DecisionTests(unittest.TestCase):
         self.assertEqual(d["kind"], "proposal")
 ```
 
-- [ ] **Step 2: Verify failures**
+- [x] **Step 2: Verify failures**
 
 Run: `.\.venv\Scripts\python.exe -m unittest tests.test_agent_decision -v`
 Expected: FAIL (module missing).
 
-- [ ] **Step 3: Implement `normalize_decision()`**
+- [x] **Step 3: Implement `normalize_decision()`**
 
 Signature: `normalize_decision(payload=None, *, text="", function_calls=None) -> dict`.
 Rules: accept dict or None; read `response`/`understanding`/`actions`/`confidence`; add `clarification` when supplied; use `function_calls` when payload absent; filter actions through `validate_tool_call`; set `kind` to `clarification` if clarification question exists, else `proposal` if actions need confirmation, else `answer`; set `needs_confirmation` accordingly.
 
-- [ ] **Step 4: Verify pass**
+- [x] **Step 4: Verify pass**
 
 Run: `.\.venv\Scripts\python.exe -m unittest tests.test_agent_decision -v`
 Expected: OK.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add services/agent/decision.py tests/test_agent_decision.py
@@ -175,7 +175,7 @@ git commit -m "feat: normalize agent decisions"
 - Create: `services/agent/confirmation.py`
 - Test: `tests/test_agent_confirmation.py`
 
-- [ ] **Step 1: Write failing tests**
+- [x] **Step 1: Write failing tests**
 
 ```python
 import time, unittest
@@ -208,12 +208,12 @@ class LedgerTests(unittest.IsolatedAsyncioTestCase):
         add.assert_awaited_once()
 ```
 
-- [ ] **Step 2: Verify failures**
+- [x] **Step 2: Verify failures**
 
 Run: `.\.venv\Scripts\python.exe -m unittest tests.test_agent_confirmation -v`
 Expected: FAIL (module missing).
 
-- [ ] **Step 3: Implement ledger**
+- [x] **Step 3: Implement ledger**
 
 `ConfirmationLedger` keeps `dict[user_id] = entry`.
 - `create(user_id, actions, ttl=600)` builds opaque token, revision = previous+1, `expires_at`, preview text from tool previews.
@@ -221,12 +221,12 @@ Expected: FAIL (module missing).
 - `async execute(user_id, token, revision, decision) -> dict` validates actions again, calls executors via tool registry, returns per-action `ok`/`failed` lists.
 - Executors call existing services with `user_id` only; no new SQL.
 
-- [ ] **Step 4: Verify pass**
+- [x] **Step 4: Verify pass**
 
 Run: `.\.venv\Scripts\python.exe -m unittest tests.test_agent_confirmation -v`
 Expected: OK.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add services/agent/confirmation.py tests/test_agent_confirmation.py
@@ -241,7 +241,7 @@ git commit -m "feat: add one-shot confirmation ledger"
 - Create: `services/agent/service.py`
 - Test: `tests/test_agent_service.py`
 
-- [ ] **Step 1: Write failing tests**
+- [x] **Step 1: Write failing tests**
 
 ```python
 import unittest
@@ -268,24 +268,24 @@ class AgentServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("token", result)
 ```
 
-- [ ] **Step 2: Verify failures**
+- [x] **Step 2: Verify failures**
 
 Run: `.\.venv\Scripts\python.exe -m unittest tests.test_agent_service -v`
 Expected: FAIL (module missing).
 
-- [ ] **Step 3: Implement `AgentService`**
+- [x] **Step 3: Implement `AgentService`**
 
 - `__init__(ai_service, ledger=None)`.
 - `async _snapshot(user_id, deps)` gathers: user/profile/preferences, activities, food, nutrition, conversations, local time. Uses injected `deps` async callables in tests.
 - `async turn(user_id, message, *, deps=None, state=None)`: build snapshot; call `ai_service.agent_decide(message, snapshot, registry=TOOL_REGISTRY)` exactly once; normalize; if proposal, `ledger.create`; return decision + preview + token/revision.
 - JSON fallback is inside `AIService.agent_decide`, not here.
 
-- [ ] **Step 4: Verify pass**
+- [x] **Step 4: Verify pass**
 
 Run: `.\.venv\Scripts\python.exe -m unittest tests.test_agent_service -v`
 Expected: OK.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add services/agent/service.py tests/test_agent_service.py
@@ -300,7 +300,7 @@ git commit -m "feat: add one-call agent turn"
 - Modify: `services/ai_service.py`
 - Test: `tests/test_agent_decision.py` (extend)
 
-- [ ] **Step 1: Add failing test for agent_decide**
+- [x] **Step 1: Add failing test for agent_decide**
 
 ```python
 class AgentDecideTests(unittest.IsolatedAsyncioTestCase):
@@ -318,23 +318,23 @@ class AgentDecideTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["actions"][0]["tool"], "activity.create")
 ```
 
-- [ ] **Step 2: Verify failure**
+- [x] **Step 2: Verify failure**
 
 Run: `.\.venv\Scripts\python.exe -m unittest tests.test_agent_decision.AgentDecideTests -v`
 Expected: FAIL (`agent_decide` missing).
 
-- [ ] **Step 3: Implement function-calling model and `agent_decide()`**
+- [x] **Step 3: Implement function-calling model and `agent_decide()`**
 
 - In `AIService.__init__`, create `_agent_model` with `tools=[types.Tool(function_declarations=...)]`, `system_instruction=PERSONA+ETHICS`, and same generation config.
 - `async agent_decide(message, snapshot, registry)`: call model once in thread; if `function_call` parts exist, build `function_calls`; otherwise parse JSON fallback from `response.text`; call `normalize_decision()`; never raise.
 - Keep existing `_model`/`_json_model` untouched.
 
-- [ ] **Step 4: Verify pass**
+- [x] **Step 4: Verify pass**
 
 Run: `.\.venv\Scripts\python.exe -m unittest tests.test_agent_decision -v`
 Expected: OK.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add services/ai_service.py tests/test_agent_decision.py
@@ -349,7 +349,7 @@ git commit -m "feat: add native function calling to agent"
 - Modify: `bot/handlers/message_handler.py`
 - Test: `tests/test_message_planning.py` (extend) or new `tests/test_agent_wiring.py`
 
-- [ ] **Step 1: Add failing wiring test**
+- [x] **Step 1: Add failing wiring test**
 
 ```python
 class AgentWiringTests(unittest.IsolatedAsyncioTestCase):
@@ -361,12 +361,12 @@ class AgentWiringTests(unittest.IsolatedAsyncioTestCase):
             # call mh.handle_message(...) using existing test helpers
 ```
 
-- [ ] **Step 2: Verify failure**
+- [x] **Step 2: Verify failure**
 
 Run: `.\.venv\Scripts\python.exe -m unittest tests.test_agent_wiring -v`
 Expected: FAIL (no AgentService in handler).
 
-- [ ] **Step 3: Replace routing path**
+- [x] **Step 3: Replace routing path**
 
 In `handle_message()`, after user/ai checks:
 - construct `AgentService(ai_service)` and call `await agent.turn(user_id, text, deps=...)`.
@@ -376,17 +376,17 @@ In `handle_message()`, after user/ai checks:
 - Keep command handlers and callback registration unchanged.
 - Remove `route_message`/`_handle_chat` usage from this path.
 
-- [ ] **Step 4: Register confirmation callback**
+- [x] **Step 4: Register confirmation callback**
 
 In `main.py`, register `CallbackQueryHandler(handle_agent_confirm, pattern=r"^agent:")`.
 `handle_agent_confirm` parses 4 fields, calls `ledger.execute`, reports per-action results.
 
-- [ ] **Step 5: Verify pass**
+- [x] **Step 5: Verify pass**
 
 Run: `.\.venv\Scripts\python.exe -m unittest tests.test_agent_wiring tests.test_message_planning -v`
 Expected: OK.
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 git add bot/handlers/message_handler.py main.py tests/test_agent_wiring.py
@@ -401,7 +401,7 @@ git commit -m "feat: route messages through bounded agent"
 - Modify: `bot/handlers/plan_handler.py`
 - Test: `tests/test_plan_revision.py`, `tests/test_planning_service.py`
 
-- [ ] **Step 1: Add failing range-change test**
+- [x] **Step 1: Add failing range-change test**
 
 ```python
 def test_revision_updates_repeat_range(self):
@@ -411,24 +411,24 @@ def test_revision_updates_repeat_range(self):
     self.assertEqual(result["plan"]["repeat"]["days"], 7)
 ```
 
-- [ ] **Step 2: Verify failure**
+- [x] **Step 2: Verify failure**
 
 Run: `.\.venv\Scripts\python.exe -m unittest tests.test_planning_service -v`
 Expected: FAIL.
 
-- [ ] **Step 3: Implement range-aware revision**
+- [x] **Step 3: Implement range-aware revision**
 
 - `apply_plan_revision` accepts optional `repeat` from response and preserves/validates it via `services.date_range`.
 - In `handle_plan_revision`, detect range phrases in text using `detect_repeat`; update `revised["repeat"]`, recompute dates, rebuild preview.
 - Remove fixed "rencana mingguannya" echo for non-repeat plans; use "aku susun dulu rencananya".
 - Direct time questions: add `time.local` tool and route "jam berapa" queries to a grounded answer.
 
-- [ ] **Step 4: Verify pass**
+- [x] **Step 4: Verify pass**
 
 Run: `.\.venv\Scripts\python.exe -m unittest tests.test_plan_revision tests.test_planning_service tests.test_message_planning -v`
 Expected: OK.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add bot/handlers/plan_handler.py services/planning_service.py services/date_range.py tests/test_plan_revision.py tests/test_planning_service.py
@@ -439,17 +439,17 @@ git commit -m "fix: range-aware plan revisions and grounded time"
 
 ### Task 8: Full verification
 
-- [ ] **Step 1: Focused suites**
+- [x] **Step 1: Focused suites**
 
 Run: `.\.venv\Scripts\python.exe -m unittest tests.test_agent_tools tests.test_agent_decision tests.test_agent_service tests.test_agent_confirmation tests.test_message_planning tests.test_plan_revision tests.test_planning_service -v`
 Expected: OK.
 
-- [ ] **Step 2: Full suite**
+- [x] **Step 2: Full suite**
 
 Run: `.\.venv\Scripts\python.exe -m unittest discover -s tests`
 Expected: OK.
 
-- [ ] **Step 3: Compile/import/diff**
+- [x] **Step 3: Compile/import/diff**
 
 Run:
 ```bash
@@ -458,4 +458,4 @@ Run:
 git diff --check
 ```
 
-- [ ] **Step 4: Commit remaining docs/checklist and report**
+- [x] **Step 4: Commit remaining docs/checklist and report**
