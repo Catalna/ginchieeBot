@@ -88,6 +88,8 @@ from bot.handlers.message_handler import (
     handle_agent_confirm,
     handle_confirm_callback,
     handle_done_callback,
+    handle_food_correct,
+    handle_food_delete,
     handle_message,
     handle_undone_callback,
 )
@@ -294,6 +296,8 @@ def build_app() -> Application:
 
     # Inline buttons: confirmations for data-changing actions, plus the
     # per-activity done/delete buttons.
+    app.add_handler(CallbackQueryHandler(handle_food_delete, pattern=r"^fooddel:"))
+    app.add_handler(CallbackQueryHandler(handle_food_correct, pattern=r"^foodcorrect:"))
     app.add_handler(CallbackQueryHandler(handle_agent_confirm, pattern=r"^agent:"))
     app.add_handler(CallbackQueryHandler(handle_confirm_callback, pattern=r"^confirm:"))
     app.add_handler(CallbackQueryHandler(handle_done_callback, pattern=r"^done:"))

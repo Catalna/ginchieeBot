@@ -134,5 +134,58 @@ class ImmediateFoodExecutionTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(result["food_action_keyboard"])
 
 
+class FoodKeyboardTests(unittest.IsolatedAsyncioTestCase):
+    async def test_keyboard_rendered_for_saved_food(self):
+        import bot.handlers.message_handler as mh
+
+        message = SimpleNamespace(reply_text=AsyncMock())
+        update = SimpleNamespace(message=message)
+        context = SimpleNamespace(user_data={}, bot_data={})
+        result = {
+            "kind": "answer",
+            "response": "✅ Tercatat (perkiraan): pizza 1350 kcal",
+            "food_action_keyboard": [7],
+        }
+        ai = SimpleNamespace(agent_decide=AsyncMock())
+        with patch("services.agent.service.AgentService.turn",
+                   new_callable=AsyncMock, return_value=result), \
+             patch.object(mh, "_remember", new_callable=AsyncMock):
+            handled = await mh._try_agent_turn(
+                update, context, 123, "aku makan pizza 6 potong", ai)
+        self.assertTrue(handled)
+        markup = message.reply_text.await_args.kwargs["reply_markup"]
+        data = [button.callback_data for row in markup.inline_keyboard for button in row]
+        self.assertIn("foodcorrect:7", data)
+        self.assertIn("fooddel:7", data)
+
+    async def test_delete_callback_removes_log(self):
+        import bot.handlers.message_handler as mh
+
+        query = SimpleNamespace(
+            data="fooddel:7", answer=AsyncMock(), edit_message_text=AsyncMock())
+        update = SimpleNamespace(
+            callback_query=query, effective_user=SimpleNamespace(id=123))
+        context = SimpleNamespace(user_data={})
+        with patch("services.nutrition_service.delete_food_log",
+                   new_callable=AsyncMock,
+                   return_value={"food_name": "pizza"}), \
+             patch.object(mh, "_remember", new_callable=AsyncMock):
+            await mh.handle_food_delete(update, context)
+        self.assertIn("dihapus", query.edit_message_text.await_args.args[0])
+
+    async def test_correct_callback_starts_pending_correction(self):
+        import bot.handlers.message_handler as mh
+
+        query = SimpleNamespace(
+            data="foodcorrect:7", answer=AsyncMock(), edit_message_text=AsyncMock())
+        update = SimpleNamespace(
+            callback_query=query, effective_user=SimpleNamespace(id=123))
+        context = SimpleNamespace(user_data={})
+        await mh.handle_food_correct(update, context)
+        pending = context.user_data[mh.KEY_FOOD_CORRECT]
+        self.assertEqual(pending["id"], 7)
+        self.assertIn("Ketik", query.edit_message_text.await_args.args[0])
+
+
 if __name__ == "__main__":
     unittest.main()

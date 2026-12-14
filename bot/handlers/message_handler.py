@@ -107,6 +107,7 @@ KEY_DRAFT = "ginchiee_slots_draft"
 KEY_RANGE_CLARIFICATION = "ginchiee_range_clarification"
 KEY_AGENT_LEDGER = "ginchiee_agent_ledger"
 KEY_AGENT_STATE = "ginchiee_agent_state"
+KEY_FOOD_CORRECT = "ginchiee_food_correct"
 
 _SAVED_CLAIM_RE = re.compile(
     r"(aku|saya)\s+(simpan|menyimpan|tersimpan|sudah\s+simpan)"
@@ -363,6 +364,17 @@ async def _try_agent_turn(update, context, user_id: int, text: str, ai_service) 
             ]])
         elif kind == "clarification":
             reply = str((result.get("clarification") or {}).get("question") or reply)
+        food_ids = result.get("food_action_keyboard")
+        if kind != "proposal" and food_ids:
+            buttons = []
+            for log_id in list(food_ids)[:3]:
+                buttons.append([
+                    InlineKeyboardButton(
+                        "✏️ koreksi", callback_data=f"foodcorrect:{log_id}"),
+                    InlineKeyboardButton(
+                        "🗑️ hapus", callback_data=f"fooddel:{log_id}"),
+                ])
+            markup = InlineKeyboardMarkup(buttons)
         state["phase"] = (
             "PROPOSED" if kind == "proposal"
             else "CLARIFYING" if kind == "clarification"
@@ -401,6 +413,47 @@ async def _try_agent_turn(update, context, user_id: int, text: str, ai_service) 
             "Maaf, aku lagi gagal memproses pesan ini. Belum ada perubahan data yang dibuat; coba lagi ya."
         )
         return True
+
+
+async def handle_food_delete(update, context) -> None:
+    """Remove a food log that was just saved (undo after immediate logging)."""
+    query = update.callback_query
+    if query is None:
+        return
+    await query.answer()
+    parts = (query.data or "").split(":")
+    if len(parts) != 2 or not parts[1].isdigit():
+        await query.edit_message_text("catatan ini sudah tidak tersedia ya")
+        return
+    user_id = update.effective_user.id if update.effective_user else None
+    if user_id is None:
+        return
+    from services.nutrition_service import delete_food_log
+
+    row = await delete_food_log(user_id, int(parts[1]))
+    if row:
+        await query.edit_message_text(
+            f"🗑️ catatan {row.get('food_name') or 'makanan'} dihapus")
+    else:
+        await query.edit_message_text("catatan tidak ditemukan—mungkin sudah dihapus")
+    await _remember(user_id, "[hapus catatan makanan]", "dihapus")
+
+
+async def handle_food_correct(update, context) -> None:
+    """Ask for corrected food text; the next message replaces the saved row."""
+    query = update.callback_query
+    if query is None:
+        return
+    await query.answer()
+    parts = (query.data or "").split(":")
+    if len(parts) != 2 or not parts[1].isdigit():
+        await query.edit_message_text("catatan ini sudah tidak tersedia ya")
+        return
+    context.user_data[KEY_FOOD_CORRECT] = {
+        "id": int(parts[1]), "started_at": time.time(),
+    }
+    await query.edit_message_text(
+        "Ketik makanan yang benar ya~ (contoh: nasi 100g, ayam 150g)")
 
 
 async def handle_agent_confirm(update, context) -> None:
@@ -477,6 +530,23 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
         logger.error("ai_service missing from bot_data")
         await update.message.reply_text("aku lagi error internal nih, coba lagi sebentar ya")
         return
+
+    pending_food = context.user_data.get(KEY_FOOD_CORRECT)
+    if pending_food and time.time() - float(pending_food.get("started_at", 0)) <= DRAFT_TTL_SECONDS:
+        from nutrition.parser import parse_food_from_llm
+        from services.nutrition_service import replace_food_log
+
+        items = await parse_food_from_llm(text, ai_service)
+        if items:
+            await replace_food_log(user_id, int(pending_food["id"]), items)
+            reply = "✅ oke, catatannya aku koreksi ya"
+        else:
+            reply = "hmm, aku nggak nemu makanannya. coba sebut lagi ya"
+        context.user_data.pop(KEY_FOOD_CORRECT, None)
+        await update.message.reply_text(reply)
+        await _remember(user_id, text, reply)
+        return
+    context.user_data.pop(KEY_FOOD_CORRECT, None)
 
     try:
         await context.bot.send_chat_action(
