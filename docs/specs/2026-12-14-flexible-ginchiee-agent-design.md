@@ -36,6 +36,8 @@ Model default: `gemini-flash-lite-latest` (`config/settings.py:36`, override via
 
 **Prinsip:** *Gemini memahami makna; aplikasi memutuskan fakta.* Semua tanggal, jam, ID, kepemilikan data, dan penulisan DB tetap deterministik di Python.
 
+**Generalisasi:** seluruh nama makanan, nama kegiatan, dan kalimat contoh di dokumen ini **hanya ilustrasi**, bukan daftar tertutup. Tidak boleh ada percabangan kode yang hanya works untuk "pizza", "bakpia", atau "jogging". Klasifikasi "agenda atau bukan" terutama dilakukan oleh Gemini berdasarkan makna + konteks (`context.conversation`, preferensi, profil, jadwal makan). Aturan deterministik di Python hanya **pengaman** (guardrail) yang bersifat generik: struktur kalimat, jejak percakapan, kelengkapan slot, dan validasi angka. Detail penuh ada di §13.
+
 ### 1.3 Keputusan user (clarifying questions yang sudah dijawab)
 
 1. **Kalori:** tampilkan hasil + detail; simpan langsung; beri opsi koreksi/hapus; data tetap bisa dihapus dari DB. (User menawarkan "stage dulu di tempat lain" ATAU "langsung simpan + opsi ubah"; desain memilih **langsung simpan + tombol ubah/hapus** karena alur stage itulah yang macet di screenshot.)
@@ -54,6 +56,7 @@ Model default: `gemini-flash-lite-latest` (`config/settings.py:36`, override via
 - **T5** — "aku makan X" menghasilkan estimasi kalori + makro dari Gemini, tersimpan langsung, ditampilkan dengan rincian, dan bisa dikoreksi/dihapus; cross-check DB setelah write.
 - **T6** — Pertanyaan daftar agenda menghasilkan bubble tiga bagian: pembuka Gemini → `Berikut untuk planning kita kedepannya:` + daftar → `Ada yang salah atau mau diubah?` + penutup Gemini.
 - **T7** — Semua perilaku di atas teruji dengan unit test; seluruh test suite lulus.
+- **T8** — Ginchiee memahami konteks user secara generik: referensi ("yang tadi", "itu", "jadwalnya"), preferensi & kebiasaan tersimpan, riwayat percakapan, profil/target, dan timezone dipakai untuk mengisi detail yang tidak disebut user — tanpa bergantung pada contoh-contoh di spec ini.
 
 ### 2.2 Non-tujuan (out of scope)
 - Tidak menambah tabel/migrasi database baru (skema `user_activities`, `food_logs`, `meal_schedules` tidak berubah).
@@ -106,7 +109,7 @@ Pesan user
 | `bot/handlers/message_handler.py` | Render keyboard food (ubah/hapus), callback `fooddel:` / `foodcorrect:`, terima markup dari decision. |
 | `main.py` | Daftarkan 2 callback handler baru. |
 | `docs/specs/2026-12-14-flexible-ginchiee-agent-design.md` | Dokumen ini. |
-| `tests/` | 6 file test baru (lihat §10). |
+| `tests/` | 7 file test baru (lihat §10), termasuk test generalisasi dengan nama di luar contoh. |
 
 ---
 
@@ -177,6 +180,10 @@ async def resolve_activity_targets(
 ```
 
 **Algoritma:**
+0. **Referensi kontekstual (generik):** kalau `target` kosong atau berupa kata tunjuk (`yang tadi`, `itu`, `yang kemarin`, `jadwalnya`, `agendaku`, `yang barusan`), jangan langsung bertanya. Ambil kandidat dari `snapshot["context.conversation"]` (pesan user/model terakhir) **dan** agenda terbaru dari `deps["activities_all"]`:
+   - kalau percakapan terakhir menyebut judul agenda tertentu dan judul itu ada di DB → pakai judul itu sebagai `raw`;
+   - kalau tidak ada judul yang bisa dipetakan → pakai agenda terbaru sebagai kandidat, tapi sertakan `label="dari konteks terakhir"` di preview supaya user bisa membatalkan;
+   - kalau sama sekali tidak ada agenda → clarification:"Aku belum punya agenda yang bisa kutunjuk. Mau sebut judulnya?".
 1. Untuk tiap action dengan `tool ∈ {"activity.update", "activity.delete", "activity.ask_done"}`:
    - `raw = str(args.get("target") or "").strip()`.
    - Kalau `re.fullmatch(r"(?:id:\s*)?(\d+)", raw, re.I)` → **mode lama**: pastikan ID ada di `snapshot["context.activities"]`; kalau tidak, tandai ambiguous (seperti `decision.py:100-105`).
@@ -304,6 +311,9 @@ Aturan UMUM:
   mengganti balasan dengan bukti tersimpan.
 - Jawab singkat, hangat, gaya WhatsApp, maks 2 emoji, maks 8 kalimat.
 - Pertanyaan jam/waktu dijawab dari snapshot time.local, jangan menebak.
+- PAHAMI KONTEKS, jangan hafalan contoh: pakai `context.conversation` untuk kata tunjuk ("yang tadi", "itu", "jadwalnya"), `context.who.preferences` + `context.who.meal_schedules` untuk jam/kebiasaan, `context.who.profile` + `context.nutrition` untuk target, dan `context.activities` untuk judul yang pernah disebut. Kalau user tidak menyebut jam tapi ada kebiasaan tersimpan, pakai kebiasaan itu dan beri label "sesuai kebiasaanmu" di preview.
+- Bedakan secara makna, bukan kata kunci: pertanyaan ("agenda apa?", "apa kabarnya"), perintah buat ("tolong catat", "bikinin"), koreksi ("yang tadi salah", "ganti jamnya"), dan obrolan ("eh ampun…", "wih santai aja") itu beda. Kalau ragu, ajukan satu pertanyaan — jangan menebak dan jangan menyimpan.
+- Judul agenda yang baik adalah label singkat buatan user, bukan kalimat narasi. Kalau kamu sendiri ragu apakah itu judul atau sekadar cerita, jangan pakai sebagai judul; tanyakan.
 - Maksud tidak jelas → clarification.question, jangan pilih tool.
 - Panggil tool HANYA lewat function call yang disediakan.
 ```
@@ -383,21 +393,30 @@ Fallback deterministik di `agenda_report.build_agenda_bubble` dipakai bila metho
 
 ### 4.7 `services/agent/decision.py` — aturan baru (detail)
 
-Konstanta baru:
+Konstanta baru — **seed, bukan otoritas tunggal**:
 ```python
 EXPLICIT_REQUEST_RE = re.compile(
     r"\b(buatin|buatkan|bikin|ingetin|ingat|ingat(?:kan)?|tambahin|tambahkan|tambah|"
-    r"atur|jadwalkan|catatin|catat)\b", re.I)
+    r"atur|jadwalkan|catatin|catat|tolong|mohon|please|plis)\b", re.I)
+# Hanya contoh awal. Penolakan utama datang dari (a) understanding Gemini,
+# (b) deteksi struktur narasi generik, (c) jejak pesan asisten di konteks.
 CONVERSATIONAL_MARKERS = (
     "eh", "ampun", "iya ya", "tadi", "kelupaan", "lupa", "sempet",
     "beneran", "wih", "hmm", "ya ampun", "sih", "nih", "kok",
 )
+NARRATIVE_RE = re.compile(
+    r"\b(aku|gue|saya)\b.*\b(tadi|baru|kemarin|sempet|lagi|udah|nah|jadi)\b", re.I)
 TIME_NEAR_WINDOW = 45  # karakter di kiri/kanan nama judul
 ```
 
 Algoritma baru di `normalize_decision` (disisipkan sebelum loop verifikasi existing):
 
-1. `has_request = bool(EXPLICIT_REQUEST_RE.search(prompt_text))`.
+0. **Klasifikasi makna dari Gemini (utama), regex hanya cadangan.** `payload["understanding"]` / `payload["intent_kind"]` (bila model mengirimkannya) dan `payload["reason"]` dibaca lebih dulu:
+   - `intent_kind ∈ {"chit_chat", "agenda_question", "food_intake", "correction", "schedule_request", "other"}` dipakai untuk memutuskan apakah aksi `activity.create` masuk akal. Kalau `intent_kind` menyatakan `chit_chat` / `agenda_question` / `correction`, **semua** `activity.create` dibuang terlepas dari regex.
+   - `has_request = payload.intent_kind == "schedule_request"` bila tersedia; kalau tidak ada, baru jatuh ke `EXPLICIT_REQUEST_RE.search(prompt_text)`.
+   - **Echo konteks (generik):** kalau `title` mirip (>0.82 similarity, case-folded) dengan pesan **model/asisten** dalam `snapshot["context.conversation"]`, itu adalah kalimat bot yang diulang — bukan agenda buatan user. Tolak sebagai `invented_activity_title`. Ini menangkap kasus screenshot tanpa menghafal kata "ampun".
+   - **Struktur narasi (generik):** `NARRATIVE_RE` cocok **atau** judul >9 kata **atau** mengandung >1 tanda `.!?` → tolak. Marker `CONVERSATIONAL_MARKERS` hanya mempercepat keputusan, bukan syarat.
+1. `has_request = bool(EXPLICIT_REQUEST_RE.search(prompt_text))` (hanya bila langkah 0 tidak memberi keputusan).
 2. Untuk tiap `activity.create` / `activity.update` dengan `title`:
    - **Tolak & `invented_activity_title=True`** bila judul mengandung salah satu `CONVERSATIONAL_MARKERS` (case-insensitive) atau `len(title.split()) > 9`.
    - **Tolak & `unrequested_activity=True`** bila `not has_request` dan `snapshot["context.agent_state"]["phase"] != "CLARIFYING"`.
@@ -457,11 +476,9 @@ async def log_food_with_estimates(
     """Isi estimasi yang belum ada lewat Gemini, simpan, lalu cross-check DB."""
 ```
 Langkah:
-1. `missing = [i for i in items if i.calories is None or i.calories <= 0]`.
-2. Bila `missing` dan `ai_service` tersedia:
-   - `text = ", ".join(f"{i.food_name} {i.amount_g:.0f}g" for i in missing)`.
-   - `estimates = await parse_food_from_llm(text, ai_service)`.
-   - Cocokkan berdasarkan `food_name` (case-insensitive); isi `calories/protein_g/carbs_g/fat_g`.
+1. **Estimasi dipanggil untuk SEMUA item, bukan hanya makanan contoh.** Bila `ai_service` tersedia, `text = ", ".join(f"{i.food_name} {i.amount_g:.0f}g" for i in items)` lalu `estimates = await parse_food_from_llm(text, ai_service)` — mana pun namanya (rendang, mie ayam, nasi kerabu, salad, dll.), Gemini yang menilai. Ini juga menimpa angka dari agent bila estimasi JSONmode lebih lengkap.
+2. Cocokkan berdasarkan `food_name` (case-insensitive); isi `calories/protein_g/carbs_g/fat_g` yang masih kosong/`0`. `parse_food_from_llm` ditambah field `estimate_confidence` (`high|medium|low`) generik: kalau `low`, balasan menyarankan foto **tetapi tetap menyimpan**.
+3. Bila Gemini tidak bisa dipanggil atau tidak mengembalikan item → pakai perhitungan deterministik yang sudah ada: `FOOD_DB` exact/partial → fallback generik. Tidak ada cabang khusus per nama makanan.
 3. `meal = split_meal_type(meal_type) or await infer_meal_type(user_id)` (tidak ada lagi pertanyaan meal type).
 4. `logged = await log_food_items(user_id, items, meal)`.
 5. Cross-check: `stored = await get_food_logs_by_ids(user_id, [r["id"] for r in logged])`; kalau `len(stored) != len(logged)` → `raise ValueError("cross-check gagal: sebagian catatan tidak ditemukan")`.
@@ -479,7 +496,7 @@ Langkah:
 - Selalu sertakan calories, protein_g, carbs_g, fat_g untuk setiap item.
 ```
 
-**Food DB** — tambah entri per 100 g (nilai perkiraan, diberi komentar "estimasi"):
+**Food DB** — tambah entri per 100 g (nilai perkiraan, diberi komentar "estimasi"). Entri ini **hanya fallback terakhir** bila Gemini gagal; bukan daftar makanan yang didukung. Jangan menambah logika `if food == "pizza"` di mana pun:
 ```python
 "pizza":                  {"calories": 266, "protein": 11.0, "carbs": 33.0, "fat": 10.0},
 "pizza reguler":          FOOD_DB["pizza"],
@@ -790,6 +807,7 @@ Lihat §4.3 — tiga bagian, dua kalimat Gemini, header tetap persis:
 | `tests/test_agent_schedule_classification.py` | "Serius belum ada agenda?" → tanpa create; kalimat "eh ampun…" → tanpa create; "aku pengen jogging" → offer; "buatin jadwal jogging jam 6" → create; dua agenda dengan jam tertukar → ditolak/diklarifikasi |
 | `tests/test_agent_food_direct.py` | food.log langsung execute tanpa tombol; estimasi diisi saat makro kosong; cross-check gagal → tidak klaim tersimpan; detail kalori muncul; tombol fooddel/foodcorrect ada; koreksi via `foodcorrect` mengganti baris |
 | `tests/test_agent_wiring_extension.py` | 2 callback terdaftar di `main.build_app`; `AgentService.turn` memanggil resolver & bubble; `needs_confirmation` benar untuk sisa actions; prompt mengandung aturan baru |
+| `tests/test_agent_generalization.py` | **(wajib, nama di luar contoh)** klasifikasi untuk "senam aerobik"/"rapat tim"/"aku pengen..." ; estimasi untuk "mie ayam"/"rendang"/"salad buah" ; resolver untuk "yang tadi"/"jadwalnya" ; echo pesan asisten ditolak tanpa menghafal kata ; tidak ada cabang hardcode per nama |
 
 Test lama yang **tidak boleh regress**: `test_agent_safety_net.py`, `test_agent_confirmation.py`, `test_agent_reporting.py`, `test_agent_decision.py`, `test_agent_tools.py`, `test_plan_integration.py`, `test_database.py`.
 
@@ -806,6 +824,7 @@ Test lama yang **tidak boleh regress**: `test_agent_safety_net.py`, `test_agent_
 - [ ] **AC7** "ada agenda apa kedepannya?" → bubble 3 bagian persis seperti §4.3, dengan intro/penutup Gemini (fallback bila gagal).
 - [ ] **AC8** Tidak ada klaim "tersimpan" palsu; cross-check gagal dilaporkan jujur.
 - [ ] **AC9** Seluruh test suite lulus; tidak ada import error; tidak ada migrasi DB baru.
+- [ ] **AC10** Generalisasi teruji: 3 nama makanan + 3 nama kegiatan di luar contoh spec tetap dipahami; tidak ada percabangan kode yang hanya bekerja untuk contoh; konteks (`conversation`, preferensi, jadwal makan) dipakai untuk referensi & detail yang tidak disebut.
 
 ---
 
@@ -821,12 +840,50 @@ Test lama yang **tidak boleh regress**: `test_agent_safety_net.py`, `test_agent_
 
 ---
 
-## 13. Self-Review Checklist (diisi penulis spec)
+## 13. Generalisasi & Pemahaman Konteks User (bukan menghafal contoh)
+
+Permintaan user: *"jangan hanya yang ada di contoh saja seperti Pizza ataupun jogging. Saya mau nanti Ginchiee juga bisa flexible dan memahami konteks usernya."* Ini diterjemahkan menjadi aturan implementasi berikut:
+
+### 13.1 Prinsip
+- **Contoh di seluruh spec bersifat ilustratif.** Tidak ada `if/elif` yang membandingkan judul atau nama makanan dengan contoh ("pizza", "bakpia", "jogging", "makan siang").
+- **Gemini adalah classifier makna**, bukan regex. Setiap pesan diberi label makna lewat `understanding` / `intent_kind` (`schedule_request`, `agenda_question`, `food_intake`, `correction`, `chit_chat`, `other`). Python hanya memastikan kelengkapan & validitas.
+- **Regex/daftar kata hanyalah pengaman** saat Gemini tidak mengirim label. Kegagalan pengaman harus mengarah ke **pertanyaan klarifikasi**, bukan ke "ditolak mentah-mentah" atau "ditebak".
+
+### 13.2 Sumber konteks yang wajib dipakai (sudah ada di snapshot)
+| Sumber snapshot | Dipakai untuk |
+|---|---|
+| `context.conversation` | Kata tunjuk ("yang tadi", "itu", "jadwalnya"), echo terhadap pesan asisten, dan melanjutkan topik yang sedang dibahas |
+| `context.who.preferences` | Jam kebiasaan, gaya balasan, panggilan nama, catatan pribadi |
+| `context.who.meal_schedules` | Mengisi jam makan yang tidak disebut; ditandai "sesuai kebiasaanmu" di preview |
+| `context.who.profile` + `context.nutrition` | Menanggapi target kalori/makro secara personal |
+| `context.activities` | Resolve judul yang pernah disebut, termasuk yang di luar 5 terakhir lewat `activities_all` |
+| `time.local` + `context.today` | Semua hitungan tanggal/jam, zone user |
+
+### 13.3 Perilaku generik yang harus teruji dengan nama lain
+- Klasifikasi agenda: selain contoh, harus lolos untuk kalimat seperti *"aku pengen senam aerobik"* (tawaran, bukan simpan), *"ayo rapat tim jam 10"* (permintaan), *"eh, kemarin tuh aku lupa banget"* (obrolan).
+- Estimasi kalori: harus bekerja untuk *"aku makan mie ayam 1 porsi"*, *"tadi makan rendang 2 potong"*, *"sarapan salad buah"* — dengan angka dari Gemini, bukan fallback tetap.
+- Resolver: harus menangani *"ubah yang tadi jadi jam 8"*, *"hapus jadwalnya"*, *"koreksi catatan terakhir"*.
+- Tanggal: grammar tertutup bahasa Indonesia (nama hari/bulan) boleh ditabelkan — itu aturan bahasa, bukan contoh konten.
+
+### 13.4 Larangan implementasi
+- Dilarang hardcode daftar "makanan dikenal" selain `FOOD_DB` sebagai fallback.
+- Dilarang hardcode daftar "judul agenda valid" selain pola struktur generik.
+- Dilarang mengubah angka estimasi hanya karena nama mirip contoh di spec.
+- Dilarang menjawab "aku nggak paham" tanpa menawarkan satu klarifikasi spesifik.
+
+### 13.5 Dampak ke test
+Minimal 3 nama makanan **di luar** contoh dan 3 nama kegiatan **di luar** contoh harus dipakai di test generalisasi (lihat §10), supaya bugs "hardcoded contoh" tertangkap.
+
+---
+
+## 14. Self-Review Checklist (diisi penulis spec)
 
 - [x] Tidak ada `TBD` / `TODO` / placeholder.
-- [x] Semua 5 poin user punya desain + AC + test.
+- [x] Semua 5 poin user punya desain + AC + test, ditambah T8/AC10 & §13 untuk generalisasi.
 - [x] Setiap fungsi baru punya signature & algoritma.
 - [x] Prompt & template ditulis persis (bukan garis besar).
 - [x] Tidak ada kontradiksi: `food.log` immediate vs aturan "semua mutasi butuh konfirmasi" → dikecualikan eksplisit di §4.4.1 & §4.13.
-- [x] Scope cukup untuk satu implementation plan (10 langkah, 6 file test).
+- [x] Contoh (pizza/jogging/dll.) tidak dijadikan percabangan kode; classifier utama ada di Gemini + konteks (§13).
+- [x] Estimasi kalori dipanggil untuk semua item; `FOOD_DB` hanya fallback (§4.9, §4.10).
+- [x] Scope cukup untuk satu implementation plan (10 langkah, 7 file test).
 - [x] Tidak ada perubahan DB schema / migrasi.
