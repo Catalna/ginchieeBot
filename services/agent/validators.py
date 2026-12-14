@@ -80,6 +80,17 @@ def validate_tool_call(name: str, args: dict) -> tuple[bool, str, dict]:
             cleaned["time"] = ""
             return False, "invalid_time" if parsed.status == "invalid" else f"{parsed.status}_time", cleaned
         cleaned["time"] = parsed.value
+    if cleaned.get("date_hint"):
+        hint = str(cleaned["date_hint"]).strip()
+        if not _valid_date(hint):
+            from datetime import datetime
+            from services.agent.date_parser import resolve_date_expression
+
+            today = date.today()
+            parsed = resolve_date_expression(hint, today, datetime.now())
+            if parsed.status != "ok" or not parsed.value:
+                return False, "invalid_date_hint", cleaned
+            cleaned["date_hint"] = parsed.value
     if cleaned.get("date") and not _valid_date(cleaned["date"]):
         cleaned["date"] = ""
         return False, "invalid_date", cleaned
@@ -105,6 +116,23 @@ def validate_tool_call(name: str, args: dict) -> tuple[bool, str, dict]:
                     entry["grams"] = float(item["grams"])
                 except (TypeError, ValueError):
                     entry["grams"] = 100.0
+            elif item.get("unit"):
+                from nutrition.parser import UNIT_TO_GRAM
+
+                unit = str(item["unit"]).lower().strip()
+                entry["grams"] = UNIT_TO_GRAM.get(unit, 100.0)
+            else:
+                entry["grams"] = 100.0
+            for key in ("calories", "protein_g", "carbs_g", "fat_g"):
+                if item.get(key) is None:
+                    continue
+                try:
+                    value = float(item[key])
+                except (TypeError, ValueError):
+                    return False, f"invalid_{key}", cleaned
+                if value < 0:
+                    return False, f"invalid_{key}", cleaned
+                entry[key] = value
             normalised.append(entry)
         if not normalised:
             return False, "invalid_items", cleaned

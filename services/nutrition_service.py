@@ -184,6 +184,59 @@ async def log_food_items(
     return logged
 
 
+async def get_food_logs_by_ids(user_id: int, ids: list[int]) -> list[dict]:
+    """Read back freshly written rows for post-write cross-check."""
+    if not ids:
+        return []
+    db = await get_db()
+    rows = await db.execute(
+        """
+        SELECT id, food_name, amount_g, calories, protein_g, carbs_g, fat_g
+        FROM food_logs
+        WHERE user_id = $1 AND id = ANY($2)
+        """,
+        (user_id, list(int(value) for value in ids)),
+    ).fetchall()
+    return [dict(row) for row in rows]
+
+
+async def log_food_with_estimates(
+    user_id: int,
+    items: list[ParsedFoodItem],
+    meal_type: Optional[str] = None,
+    ai_service=None,
+) -> list[dict]:
+    """Estimate every item with Gemini, persist it, then verify it was written.
+
+    Gemini is asked for ALL foods — there is no per-name special case. FOOD_DB
+    remains only the deterministic fallback when the model is unavailable.
+    """
+    if ai_service is not None and items:
+        text = ", ".join(f"{item.food_name} {item.amount_g:.0f}g" for item in items)
+        try:
+            estimates = await parse_food_from_llm(text, ai_service)
+            by_name = {item.food_name.casefold(): item for item in estimates}
+            for item in items:
+                estimated = by_name.get(item.food_name.casefold())
+                if estimated is None:
+                    continue
+                for key in ("calories", "protein_g", "carbs_g", "fat_g"):
+                    value = getattr(estimated, key)
+                    if value is not None and value > 0:
+                        setattr(item, key, value)
+                item.estimate_confidence = estimated.estimate_confidence
+        except Exception as exc:
+            logger.warning("Food estimation failed; using deterministic fallback: %s", exc)
+
+    meal = split_meal_type(meal_type) or await infer_meal_type(user_id)
+    logged = await log_food_items(user_id, items, meal)
+    ids = [row["id"] for row in logged]
+    stored = await get_food_logs_by_ids(user_id, ids)
+    if len(stored) != len(logged):
+        raise ValueError("cross-check gagal: sebagian catatan tidak ditemukan")
+    return logged
+
+
 async def log_food_from_text(
     user_id: int,
     text: str,

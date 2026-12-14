@@ -75,16 +75,21 @@ TOOL_REGISTRY: dict[str, dict] = {
         "preview": "riwayat percakapan",
     },
     "food.log": {
-        "description": "Catat makanan yang baru saja dimakan.",
+        "description": "Catat makanan yang baru saja dimakan. Aksi ini langsung dijalankan.",
         "args": _schema({
             "items": _arr(_obj({
                 "food": _str(),
                 "grams": _number(),
+                "calories": _number(),
+                "protein_g": _number(),
+                "carbs_g": _number(),
+                "fat_g": _number(),
             }, ["food"])),
             "meal_type": _str(),
         }, ["items"]),
         "required": ["items"],
-        "requires_confirmation": True,
+        "requires_confirmation": False,
+        "executes_immediate": True,
         "preview": "catat makanan",
     },
     "food.correct": {
@@ -113,8 +118,8 @@ TOOL_REGISTRY: dict[str, dict] = {
     "activity.update": {
         "description": "Ubah jadwal/kegiatan yang sudah ada.",
         "args": _schema({
-            "target": _str(), "title": _str(), "date": _str(), "time": _str(),
-            "notes": _str(),
+            "target": _str(), "date_hint": _str(), "title": _str(),
+            "date": _str(), "time": _str(), "notes": _str(),
         }, ["target"]),
         "required": ["target"],
         "requires_confirmation": True,
@@ -122,14 +127,14 @@ TOOL_REGISTRY: dict[str, dict] = {
     },
     "activity.delete": {
         "description": "Hapus jadwal/kegiatan.",
-        "args": _schema({"target": _str()}, ["target"]),
+        "args": _schema({"target": _str(), "date_hint": _str()}, ["target"]),
         "required": ["target"],
         "requires_confirmation": True,
         "preview": "hapus jadwal",
     },
     "activity.ask_done": {
         "description": "Tandai kegiatan sebagai selesai.",
-        "args": _schema({"target": _str()}, ["target"]),
+        "args": _schema({"target": _str(), "date_hint": _str()}, ["target"]),
         "required": ["target"],
         "requires_confirmation": True,
         "preview": "tandai selesai",

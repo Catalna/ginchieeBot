@@ -1,0 +1,77 @@
+"""Tests for immediate food logging, estimation and cross-check."""
+
+import json
+import unittest
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
+
+from nutrition.parser import ParsedFoodItem, parse_food_from_llm
+from nutrition.food_database import FOOD_DB
+
+
+class FakeAI:
+    def __init__(self, payload):
+        self.payload = payload
+        self.prompts = []
+
+    async def generate_raw(self, prompt):
+        self.prompts.append(prompt)
+        return json.dumps(self.payload)
+
+
+class FoodEstimationTests(unittest.IsolatedAsyncioTestCase):
+    async def test_arbitrary_food_is_estimated_generically(self):
+        ai = FakeAI([{
+            "food": "mie ayam", "amount_g": 250, "unit": "porsi",
+            "calories": 480, "protein_g": 22.0, "carbs_g": 60.0, "fat_g": 16.0,
+        }])
+        items = await parse_food_from_llm("aku makan mie ayam 1 porsi", ai)
+        self.assertEqual(len(items), 1)
+        self.assertEqual(items[0].food_name, "mie ayam")
+        self.assertEqual(items[0].calories, 480)
+        self.assertEqual(items[0].estimate_confidence, "medium")
+        self.assertIn("mie ayam", ai.prompts[0])
+
+    async def test_prompt_forbids_generic_number(self):
+        ai = FakeAI([])
+        await parse_food_from_llm("aku makan rendang 2 potong", ai)
+        prompt = ai.prompts[0]
+        self.assertIn("DILARANG", prompt)
+        self.assertIn("perkiraan", prompt.lower())
+
+    def test_fallback_entries_exist(self):
+        for name in ("pizza", "bakpia", "nasi goreng shainghai"):
+            with self.subTest(name=name):
+                self.assertIn(name, FOOD_DB)
+                self.assertGreater(FOOD_DB[name]["calories"], 0)
+
+    async def test_log_with_estimates_fills_all_items(self):
+        from services import nutrition_service as ns
+
+        items = [ParsedFoodItem("salad buah", 200, "porsi", "200g")]
+        estimates = [ParsedFoodItem(
+            "salad buah", 200, "porsi", "200g",
+            calories=120, protein_g=2.0, carbs_g=25.0, fat_g=1.0)]
+        logged = [{"id": 7, "food_name": "salad buah", "calories": 120}]
+
+        with patch.object(ns, "parse_food_from_llm", new_callable=AsyncMock, return_value=estimates), \
+             patch.object(ns, "log_food_items", new_callable=AsyncMock, return_value=logged), \
+             patch.object(ns, "get_food_logs_by_ids", new_callable=AsyncMock, return_value=logged):
+            result = await ns.log_food_with_estimates(1, items, ai_service=FakeAI([]))
+        self.assertEqual(result, logged)
+        self.assertEqual(items[0].calories, 120)
+
+    async def test_cross_check_failure_raises(self):
+        from services import nutrition_service as ns
+
+        items = [ParsedFoodItem("nasi kerabu", 200, "porsi", "200g", calories=300)]
+        logged = [{"id": 9, "food_name": "nasi kerabu", "calories": 300}]
+        with patch.object(ns, "parse_food_from_llm", new_callable=AsyncMock, return_value=[]), \
+             patch.object(ns, "log_food_items", new_callable=AsyncMock, return_value=logged), \
+             patch.object(ns, "get_food_logs_by_ids", new_callable=AsyncMock, return_value=[]):
+            with self.assertRaises(ValueError):
+                await ns.log_food_with_estimates(1, items, ai_service=FakeAI([]))
+
+
+if __name__ == "__main__":
+    unittest.main()

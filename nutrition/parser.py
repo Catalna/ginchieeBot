@@ -22,6 +22,7 @@ class ParsedFoodItem:
     protein_g: Optional[float] = None
     carbs_g: Optional[float] = None
     fat_g: Optional[float] = None
+    estimate_confidence: str = "medium"  # high | medium | low
 
 
 UNIT_TO_GRAM: dict[str, float] = {
@@ -66,6 +67,10 @@ Tugas:
    - protein_g (gram protein)
    - carbs_g (gram karbohidrat)
    - fat_g (gram lemak)
+4. Untuk makanan yang nama atau porsinya tidak jelas, sertakan estimate_confidence: "low"; untuk makanan umum "medium"; untuk makanan standar dengan porsi jelas "high".
+5. DILARANG memakai angka generik tetap untuk semua makanan. Perkirakan berdasarkan nama, metode masak, dan jumlah potong/porsi. Semua nilai bersifat perkiraan.
+
+Contoh porsi wajar (bukan daftar tertutup): 1 potong dada ayam goreng ≈ 130g, 1 porsi ayam bakar ≈ 150g, 1 sendok sambal ≈ 15-20g, 1 piring nasi ≈ 150-200g, 1 butir telur ≈ 55g, 1 potong pizza reguler ≈ 85-100g, 1 biji bakpia ≈ 40g, 1 porsi nasi goreng restoran ≈ 250g.
 
 Kembalikan HANYA array JSON murni tanpa format markdown codeblock, tanpa teks pembuka/penutup, dalam struktur persis seperti ini:
 [
@@ -76,7 +81,8 @@ Kembalikan HANYA array JSON murni tanpa format markdown codeblock, tanpa teks pe
     "calories": 240,
     "protein_g": 31.0,
     "carbs_g": 2.0,
-    "fat_g": 12.0
+    "fat_g": 12.0,
+    "estimate_confidence": "medium"
   }}
 ]"""
 
@@ -132,6 +138,9 @@ Kembalikan HANYA array JSON murni tanpa format markdown codeblock, tanpa teks pe
                 protein_g=protein_g,
                 carbs_g=carbs_g,
                 fat_g=fat_g,
+                estimate_confidence=str(
+                    item.get("estimate_confidence") or "medium"
+                ).strip().lower(),
             ))
 
         return result

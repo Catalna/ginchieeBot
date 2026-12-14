@@ -136,3 +136,13 @@ FOOD_DB["chicken fillet"] = FOOD_DB["dada ayam"]
 FOOD_DB["ikan lele"] = {"calories": 90, "protein": 18.0, "carbs": 0.0, "fat": 2.5}
 FOOD_DB["lele"] = FOOD_DB["ikan lele"]
 FOOD_DB["telur ayam"] = FOOD_DB["telur"]
+
+# ── Estimasi tambahan (fallback terakhir bila Gemini gagal) ────────────────────
+FOOD_DB["pizza"] = {"calories": 266, "protein": 11.0, "carbs": 33.0, "fat": 10.0}
+FOOD_DB["pizza reguler"] = FOOD_DB["pizza"]
+FOOD_DB["bakpia"] = {"calories": 280, "protein": 6.0, "carbs": 45.0, "fat": 9.0}
+FOOD_DB["bakpia pathok"] = FOOD_DB["bakpia"]
+FOOD_DB["nasi goreng shainghai"] = {
+    "calories": 210, "protein": 7.0, "carbs": 30.0, "fat": 7.5,
+}
+FOOD_DB["nasi goreng shanghai"] = FOOD_DB["nasi goreng shainghai"]
