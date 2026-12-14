@@ -10,6 +10,79 @@ from typing import Any
 
 from services.agent.tools import TOOL_REGISTRY, validate_tool_call
 
+EXPLICIT_REQUEST_RE = re.compile(
+    r"\b(buatin|buatkan|buat|bikin|ingetin|ingatkan|ingat|tambahin|tambahkan|tambah|"
+    r"atur|jadwalkan|catatin|catat|tolong|mohon)\b", re.I)
+CONVERSATIONAL_MARKERS = (
+    "eh", "ampun", "iya ya", "tadi", "kelupaan", "lupa", "sempet",
+    "beneran", "wih", "hmm", "ya ampun", "sih", "nih", "kok",
+)
+NARRATIVE_RE = re.compile(
+    r"\b(aku|gue|saya)\b.*\b(tadi|baru|kemarin|sempet|lagi|udah|nah|jadi|pengen|pingin|ingin)\b", re.I)
+_TIME_FRAGMENT_RE = re.compile(
+    r"\b(?:jam|pukul)\s*\d{1,2}(?:[.:]\d{2})?\s*(?:pagi|siang|sore|malam)?\b"
+    r"|\b\d{1,2}\s*(?:pagi|siang|sore|malam)\b", re.I)
+_INERT_INTENTS = {"chit_chat", "agenda_question", "food_intake", "correction", "other"}
+
+
+def _time_evidence_ok(prompt: str, title: str, time_value: str) -> bool:
+    """Accept a time only if it is the closest time to some occurrence of the title."""
+    from services.agent.time_parser import parse_indonesian_time
+
+    needle = str(title or "").strip().casefold()
+    times = []
+    for match in _TIME_FRAGMENT_RE.finditer(prompt):
+        parsed = parse_indonesian_time(match.group(0))
+        if parsed.status == "ok" and parsed.value:
+            times.append((match.start(), parsed.value))
+    if not times:
+        # No time expression in the message: nothing to contradict.
+        return True
+    for found in re.finditer(re.escape(needle), prompt, re.I):
+        nearest = min(times, key=lambda item: abs(item[0] - found.start()))
+        if nearest[1] == time_value:
+            return True
+    # A bare "jam 1" has no pagi/siang marker, but a meal word in the title
+    # disambiguates it: makan/siang -> lunch window, sarapan -> morning.
+    try:
+        hour = int(time_value.split(":")[0])
+    except (TypeError, ValueError):
+        return False
+    # A bare "jam 9" has no pagi/siang marker but still names an hour.
+    for match in re.finditer(r"\b(?:jam|pukul)\s*(\d{1,2})\b", prompt, re.I):
+        if int(match.group(1)) == hour:
+            return True
+    if any(word in needle for word in ("makan", "siang", "lunch")) and 11 <= hour <= 15:
+        return True
+    if "sarapan" in needle and 5 <= hour <= 10:
+        return True
+    if "malam" in needle and 17 <= hour <= 23:
+        return True
+    return False
+
+
+def _is_echo(title: str, snapshot: dict | None) -> bool:
+    """Reject titles copied from the assistant's own previous messages."""
+    if not snapshot:
+        return False
+    needle = str(title or "").strip().casefold()
+    if len(needle) < 8:
+        return False
+    for turn in snapshot.get("context.conversation") or []:
+        if not isinstance(turn, dict):
+            continue
+        role = str(turn.get("role") or "").casefold()
+        if role not in {"model", "assistant", "bot"}:
+            continue
+        content = str(turn.get("content") or "").casefold()
+        if needle in content or content in needle:
+            return True
+        tokens = set(needle.split())
+        content_tokens = set(content.split())
+        if tokens and len(tokens & content_tokens) / len(tokens) > 0.82:
+            return True
+    return False
+
 
 def _clean_action(raw: Any) -> dict | None:
     if not isinstance(raw, dict):
@@ -74,18 +147,61 @@ def normalize_decision(
     understanding = str(payload.get("understanding") or "").strip()
     prompt_text = str(message or payload.get("message") or text or "")
     user_text = prompt_text.casefold()
+    # Meaning first: the model's own intent label wins, regex is only a fallback.
+    intent_kind = str(payload.get("intent_kind") or "").strip().casefold()
+    if intent_kind == "schedule_request":
+        has_request = True
+    elif intent_kind in _INERT_INTENTS:
+        has_request = False
+    else:
+        has_request = bool(EXPLICIT_REQUEST_RE.search(prompt_text))
+
     verified_actions = []
     invented_activity_title = False
+    unrequested_activity = False
+    time_mismatch = False
     ambiguous_target = False
+    mismatch_title = ""
     for action in actions:
         if (
             action["tool"] in {"activity.create", "activity.update"}
             and action["args"].get("title")
-            and prompt_text
-            and action["args"]["title"].casefold() not in user_text
         ):
-            invented_activity_title = True
-            continue
+            title = str(action["args"]["title"]).strip()
+            folded = title.casefold()
+            sentence_like = (
+                bool(NARRATIVE_RE.search(title))
+                or len(title.split()) > 9
+                or len(re.findall(r"[.!?]", title)) > 1
+            )
+            marker_hit = any(marker in folded for marker in CONVERSATIONAL_MARKERS)
+            conversational = bool(
+                "?" in prompt_text
+                or NARRATIVE_RE.search(prompt_text)
+                or any(marker in user_text for marker in CONVERSATIONAL_MARKERS)
+            )
+            if prompt_text and (
+                intent_kind in _INERT_INTENTS
+                or (not has_request and conversational)
+            ):
+                unrequested_activity = True
+                continue
+            if (
+                sentence_like
+                or marker_hit
+                or _is_echo(title, snapshot)
+                or (prompt_text and folded not in user_text)
+            ):
+                invented_activity_title = True
+                continue
+            if (
+                prompt_text
+                and action["args"].get("time")
+                and not _time_evidence_ok(prompt_text, folded, str(action["args"]["time"]))
+            ):
+                time_mismatch = True
+                mismatch_title = title
+                continue
         if snapshot:
             target_domains = {
                 "activity.update": "context.activities",
@@ -116,15 +232,49 @@ def normalize_decision(
                     continue
         verified_actions.append(action)
     actions = verified_actions
-    if (invented_activity_title or ambiguous_target) and not clarification:
-        clarification = {
-            "question": (
-                "Kegiatannya mau aku sebut apa? Tulis judul singkatnya ya."
-                if invented_activity_title
-                else "Catatan atau jadwal yang mana yang mau kamu ubah? Sebutkan judulnya atau detail yang membedakannya ya."
-            ),
-            "options": [],
-        }
+    if not actions:
+        # A title rejected by the schema validator (e.g. a full sentence with
+        # "!") must still produce a focused clarification, never silence.
+        for raw in actions_raw or []:
+            if not isinstance(raw, dict):
+                continue
+            name = str(raw.get("tool") or raw.get("name") or "")
+            if name not in {"activity.create", "activity.update"}:
+                continue
+            raw_args = raw.get("args")
+            if not isinstance(raw_args, dict):
+                raw_args = raw.get("arguments") if isinstance(raw.get("arguments"), dict) else {}
+            raw_title = str(raw_args.get("title") or "").strip()
+            if (
+                raw_title
+                and (
+                    any(marker in raw_title.casefold() for marker in CONVERSATIONAL_MARKERS)
+                    or bool(NARRATIVE_RE.search(raw_title))
+                    or len(raw_title.split()) > 9
+                    or len(re.findall(r"[.!?]", raw_title)) > 1
+                )
+            ):
+                invented_activity_title = True
+                break
+    if (
+        invented_activity_title or ambiguous_target or unrequested_activity
+        or time_mismatch
+    ) and not clarification:
+        if invented_activity_title:
+            question = "Kegiatannya mau aku sebut apa? Tulis judul singkatnya ya."
+        elif unrequested_activity:
+            question = (
+                "Mau aku bikin jadwal untuk itu? Sebut nama singkat, "
+                "hari/tanggal, dan jamnya ya."
+            )
+        elif time_mismatch:
+            question = f"Aku mau pastikan jamnya: {mismatch_title or 'kegiatan itu'} jam berapa ya?"
+        else:
+            question = (
+                "Catatan atau jadwal yang mana yang mau kamu ubah? "
+                "Sebutkan judulnya atau detail yang membedakannya ya."
+            )
+        clarification = {"question": question, "options": []}
     try:
         confidence = float(payload.get("confidence", 0.0))
     except (TypeError, ValueError):
@@ -133,10 +283,10 @@ def normalize_decision(
     if (
         not actions
         and not clarification
-        and re.search(
-            r"\b(ingatkan|buatin|buatkan|atur|jadwalkan|tambahkan|catat)\b",
-            prompt_text,
-            re.I,
+        and has_request
+        and (
+            _TIME_FRAGMENT_RE.search(prompt_text)
+            or re.search(r"\b(ingatkan|buatin|buatkan|jadwalkan)\b", prompt_text, re.I)
         )
     ):
         clarification = {
@@ -167,4 +317,6 @@ def normalize_decision(
         "needs_confirmation": needs_confirmation,
         "confidence": confidence,
         "claims_saved": bool(payload.get("claims_saved", False)),
+        "immediate_results": [],
+        "food_action_keyboard": None,
     }
