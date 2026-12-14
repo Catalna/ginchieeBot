@@ -15,7 +15,7 @@ _EDIT_VERBS = re.compile(
     r"tambah|tambahin|ingetin|ingat|atur|jadwalkan|catat|catatin)\b", re.I)
 _TOPIC = re.compile(r"\b(agenda|jadwal|planning|rencana)\b", re.I)
 _QUESTION = re.compile(
-    r"\?|apa|list|lihat|tampilkan|kedepan|ke depan|besok|hari ini", re.I)
+    r"\?|apa|list|lihat|tampilkan|kedepan|ke depan", re.I)
 _DAYS_EN = (
     "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday",
 )
@@ -126,7 +126,7 @@ def render_agenda_lines(items: list[dict], tz_name: str) -> str:
         )
         line = (
             f"{marker} {row.get('title') or 'Kegiatan'} — {day_label} · "
-            f"{dt.hour:02d}.{dt.minute:02d} {label}"
+            f"{dt.hour:02d}:{dt.minute:02d} {label}"
         )
         if row.get("notes"):
             line += f" ({str(row['notes'])[:60]})"

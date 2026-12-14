@@ -38,8 +38,12 @@ def _target_id(value: object) -> int:
     return int(match.group(1))
 
 
-async def execute_action(user_id: int, tool: str, args: dict) -> str:
-    """Execute one validated action using the existing domain services."""
+async def execute_action(user_id: int, tool: str, args: dict, ai_service=None):
+    """Execute one validated action using the existing domain services.
+
+    Returns a string for ordinary tools and a dict for ``food.log`` so the
+    orchestrator can build a rich, verifiable reply.
+    """
     if tool == "activity.create":
         from services.activity_service import add_activity
 
@@ -50,22 +54,44 @@ async def execute_action(user_id: int, tool: str, args: dict) -> str:
         )
         if not activity_id:
             raise ValueError("jadwal tidak berhasil dibuat")
+        from services.activity_service import get_activity_by_id
+
+        if not await get_activity_by_id(activity_id, user_id):
+            raise ValueError("cross-check gagal: jadwal tidak ditemukan setelah disimpan")
         return f"jadwal {args['title']} tersimpan"
     if tool == "food.log":
-        from services.nutrition_service import log_food_items
+        from nutrition.parser import ParsedFoodItem
+        from services.nutrition_service import log_food_with_estimates
 
         items = []
         for entry in args.get("items") or []:
-            items.append({
-                "name": entry["food"],
-                "amount_g": float(entry.get("grams") or 100.0),
-            })
-        logged = await log_food_items(
-            user_id, items, meal_type=args.get("meal_type")
+            items.append(ParsedFoodItem(
+                food_name=str(entry.get("food") or "").strip(),
+                amount_g=float(entry.get("grams") or 100.0),
+                unit=str(entry.get("unit") or "gram"),
+                amount_raw=f"{float(entry.get('grams') or 100.0):g}g",
+                calories=entry.get("calories"),
+                protein_g=entry.get("protein_g"),
+                carbs_g=entry.get("carbs_g"),
+                fat_g=entry.get("fat_g"),
+            ))
+        if not items or not any(item.food_name for item in items):
+            raise ValueError("makanan belum jelas")
+        logged = await log_food_with_estimates(
+            user_id, items, meal_type=args.get("meal_type"), ai_service=ai_service
         )
-        if len(logged) != len(items):
-            raise ValueError("sebagian catatan makanan tidak berhasil dibuat")
-        return "makanan tercatat"
+        parts = []
+        for row in logged:
+            parts.append(
+                f"{row['food_name']} ({row['amount_g']:.0f}g) — "
+                f"{row['calories']:.0f} kcal · P {row['protein_g']:.0f}g · "
+                f"K {row['carbs_g']:.0f}g · L {row['fat_g']:.0f}g"
+            )
+        return {
+            "detail": "; ".join(parts),
+            "items": logged,
+            "ids": [int(row["id"]) for row in logged],
+        }
     if tool == "food.delete":
         from services.nutrition_service import delete_food_log
 
@@ -127,6 +153,8 @@ async def execute_action(user_id: int, tool: str, args: dict) -> str:
         updated = await update_activity(activity_id, user_id, **changes)
         if not updated:
             raise ValueError("jadwal tidak ditemukan")
+        if not await get_activity_by_id(activity_id, user_id):
+            raise ValueError("cross-check gagal: perubahan jadwal tidak ditemukan")
         return f"jadwal {updated.get('title') or changes.get('title') or existing['title']} diubah"
     if tool == "activity.ask_done":
         from services.activity_service import mark_activity_done
@@ -337,17 +365,21 @@ class ConfirmationLedger:
         self.entries.pop(user_id, None)
         return True
 
-    async def execute_latest(self, user_id: int, decision: str) -> dict:
+    async def execute_latest(
+        self, user_id: int, decision: str, *, ai_service=None
+    ) -> dict:
         """Execute the current proposal through the same token checks as buttons."""
         entry = self.entries.get(user_id)
         if entry is None:
             return {"executed": False, "ok": [], "failed": []}
         return await self.execute(
-            user_id, entry["token"], int(entry["revision"]), decision
+            user_id, entry["token"], int(entry["revision"]), decision,
+            ai_service=ai_service,
         )
 
     async def execute(
-        self, user_id: int, token: str, revision: int, decision: str
+        self, user_id: int, token: str, revision: int, decision: str,
+        *, ai_service=None,
     ) -> dict:
         entry = self.entries.get(user_id)
         actions = list(entry["actions"]) if entry else []
@@ -362,9 +394,11 @@ class ConfirmationLedger:
         for action in actions:
             try:
                 result = await execute_action(
-                    user_id, action["tool"], action["args"]
+                    user_id, action["tool"], action["args"], ai_service=ai_service
                 )
-                ok.append(result)
+                ok.append(
+                    result["detail"] if isinstance(result, dict) else str(result)
+                )
             except Exception as exc:
                 logger.exception("Agent action %s failed", action["tool"])
                 failed.append(f"{action['tool']}: {exc}")

@@ -49,8 +49,8 @@ class AgendaBubbleTests(unittest.IsolatedAsyncioTestCase):
         ]
         lines = render_agenda_lines(items, "Asia/Jakarta")
         self.assertIn("Senin, 14 Desember 2026", lines)
-        self.assertIn("📌 Jogging — Senin, 14 Desember 2026 · 06.00 WIB", lines)
-        self.assertIn("📌 Makan siang — Senin, 14 Desember 2026 · 13.00 WIB", lines)
+        self.assertIn("📌 Jogging — Senin, 14 Desember 2026 · 06:00 WIB", lines)
+        self.assertIn("📌 Makan siang — Senin, 14 Desember 2026 · 13:00 WIB", lines)
 
     def test_done_marker(self):
         lines = render_agenda_lines(

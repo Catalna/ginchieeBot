@@ -73,5 +73,66 @@ class FoodEstimationTests(unittest.IsolatedAsyncioTestCase):
                 await ns.log_food_with_estimates(1, items, ai_service=FakeAI([]))
 
 
+class ImmediateFoodExecutionTests(unittest.IsolatedAsyncioTestCase):
+    def _snapshot(self):
+        return {
+            "context.today": "2026-12-14",
+            "context.who": {"user": {"timezone": "Asia/Jakarta"}},
+            "context.activities": [],
+            "context.conversation": [],
+        }
+
+    async def test_food_log_executes_without_confirmation(self):
+        from services.agent.service import AgentService
+
+        ai = AsyncMock()
+        ai.agent_decide.return_value = {
+            "response": "mantap!",
+            "actions": [{
+                "tool": "food.log",
+                "args": {"items": [{"food": "pizza reguler", "grams": 510}]},
+            }],
+        }
+        fake = {
+            "detail": "pizza reguler (510g) — 1350 kcal · P 56g · K 168g · L 51g",
+            "items": [{"id": 7}],
+            "ids": [7],
+        }
+        with patch(
+            "services.agent.confirmation.execute_action",
+            new_callable=AsyncMock, return_value=fake,
+        ):
+            result = await AgentService(ai).turn(
+                123, "aku makan pizza reguler 6 potong, hitung kalorinya",
+                snapshot=self._snapshot())
+        self.assertFalse(result["needs_confirmation"])
+        self.assertEqual(result["kind"], "answer")
+        self.assertIn("1350 kcal", result["response"])
+        self.assertIn("Tercatat", result["response"])
+        self.assertEqual(result["food_action_keyboard"], [7])
+
+    async def test_failed_food_log_is_not_claimed_as_saved(self):
+        from services.agent.service import AgentService
+
+        ai = AsyncMock()
+        ai.agent_decide.return_value = {
+            "response": "mantap!",
+            "actions": [{
+                "tool": "food.log",
+                "args": {"items": [{"food": "rendang", "grams": 200}]},
+            }],
+        }
+        with patch(
+            "services.agent.confirmation.execute_action",
+            new_callable=AsyncMock, side_effect=ValueError("cross-check gagal"),
+        ):
+            result = await AgentService(ai).turn(
+                123, "aku makan rendang 2 potong, hitung kalorinya",
+                snapshot=self._snapshot())
+        self.assertIn("Gagal menyimpan", result["response"])
+        self.assertNotIn("✅ Tercatat", result["response"])
+        self.assertIsNone(result["food_action_keyboard"])
+
+
 if __name__ == "__main__":
     unittest.main()
