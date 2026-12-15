@@ -6,7 +6,7 @@
 
 **Architecture:** Keep the bounded-agent pipeline (one snapshot, one agent LLM call). Add three small deterministic modules (`date_parser`, `resolver`, `agenda_report`) around it; move food logging to an immediate-execution path with Gemini estimation and DB cross-check; keep confirmation for every other mutation.
 
-**Tech Stack:** Python 3.11, python-telegram-bot, `google.generativeai` (function calling + JSON mode), asyncpg, APScheduler, unittest (`pytest` runner).
+**Tech Stack:** Python 3.11, python-telegram-bot, `google.generativeai` (function calling + JSON mode), asyncpg, APScheduler, `unittest` (`.venv\Scripts\python.exe -m unittest discover -s tests`).
 
 ---
 
@@ -144,7 +144,7 @@ Implement: explicit `DD MMM YYYY`/`DD-MM`/`DD/MM`; `hari ini|sekarang`; `besok`;
 
 - [x] **Step 1:** `tests/test_agent_generalization.py`: names outside spec examples for classification, calorie estimation, resolver; assistant echo rejected; no hardcoded branches.
 
-- [x] **Step 2:** Run `pytest -q` (full suite) and `python -m compileall -q bot config database nutrition services main.py app.py`.
+- [x] **Step 2:** Run `python -m unittest discover -s tests` (full suite) and `python -m compileall -q bot config database nutrition services main.py app.py`.
 
 - [x] **Step 3:** Fix any regressions; re-run until green. Commit.
 
@@ -162,8 +162,19 @@ Implement: explicit `DD MMM YYYY`/`DD-MM`/`DD/MM`; `hari ini|sekarang`; `besok`;
 Status: **completed** on 2026-12-15.
 
 - All 9 tasks implemented and committed (`5fa6073` … `6de81f5`).
-- Final verification: `python -m unittest discover -s tests` → **279 tests, OK**
+- Final verification: `python -m unittest discover -s tests` → **304 tests, OK**
   (baseline was 227), `python -m compileall -q bot config database nutrition services main.py app.py` → exit 0.
+- Consistency pass afterwards: `unit` is now part of the `food.log`/`food.correct`
+  schema, the validator turns a known unit into grams, and the spoken portion is
+  persisted by migration `0007_food_log_unit.sql` and shown in replies; `date_hint`
+  is no longer resolved with the server clock (the resolver uses the user's day);
+  the agenda report lives in one module (`agenda_report.py`) instead of two
+  formats and lists all upcoming rows, not just the five in the LLM snapshot; a
+  verified immediate food write is no longer rewritten by the "belum menyimpan"
+  guard; low-confidence/uncovered estimates point to the koreksi button; a
+  correction without replacement items asks instead of failing silently; unused
+  imports, an unbound `datetime` in the default deps and dead helpers were
+  removed.
 - End-to-end simulation of the six reported scenarios (question vs agenda,
   conversational sentence, multi-schedule creation, edit by name, calorie
   logging with undo/correct, 3-part agenda bubble) passes with mocked LLM/DB.

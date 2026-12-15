@@ -46,6 +46,12 @@ UNIT_TO_GRAM: dict[str, float] = {
     "sachet": 20.0,
     "bungkus": 85.0,
     "loaf":   30.0,
+    # Metric measures (1 ml is treated as 1 g, close enough for drinks).
+    "ons":    100.0,
+    "kg":     1000.0,
+    "ml":     1.0,
+    "cc":     1.0,
+    "liter":  1000.0,
 }
 
 
@@ -114,7 +120,7 @@ Kembalikan HANYA array JSON murni tanpa format markdown codeblock, tanpa teks pe
             except (ValueError, TypeError):
                 amount_g = 100.0
 
-            unit = str(item.get("unit", "gram")).strip()
+            unit = str(item.get("unit", "gram")).strip().lower() or "gram"
             amount_raw = f"{amount_g:.0f}g"
 
             # Parse macros if provided
@@ -129,6 +135,12 @@ Kembalikan HANYA array JSON murni tanpa format markdown codeblock, tanpa teks pe
             carbs_g = _parse_num(item.get("carbs_g") or item.get("carbs"))
             fat_g = _parse_num(item.get("fat_g") or item.get("fat"))
 
+            confidence = str(
+                item.get("estimate_confidence") or "medium"
+            ).strip().lower()
+            if confidence not in {"high", "medium", "low"}:
+                confidence = "medium"
+
             result.append(ParsedFoodItem(
                 food_name=food_name,
                 amount_g=amount_g,
@@ -138,9 +150,7 @@ Kembalikan HANYA array JSON murni tanpa format markdown codeblock, tanpa teks pe
                 protein_g=protein_g,
                 carbs_g=carbs_g,
                 fat_g=fat_g,
-                estimate_confidence=str(
-                    item.get("estimate_confidence") or "medium"
-                ).strip().lower(),
+                estimate_confidence=confidence,
             ))
 
         return result

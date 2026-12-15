@@ -5,6 +5,7 @@ The LLM decides that the user means an existing activity; this module decides
 """
 
 import asyncio
+from datetime import date, datetime, time
 import re
 
 _VAGUE_RE = re.compile(
@@ -85,7 +86,27 @@ def _from_conversation(snapshot: dict, activities: list[dict]) -> list[dict]:
     return matches[:5]
 
 
-def _option_lines(rows: list[dict], tz_name: str = "Asia/Jakarta") -> list[str]:
+def _resolve_hint(value: object, snapshot: dict) -> str | None:
+    """Resolve a date hint against the USER's calendar day, never the server's."""
+    hint = str(value or "").strip()
+    if not hint:
+        return None
+    if re.fullmatch(r"\d{4}-\d{2}-\d{2}", hint):
+        return hint
+    try:
+        today = date.fromisoformat(str(snapshot.get("context.today") or "")[:10])
+    except ValueError:
+        return None
+    from services.agent.date_parser import resolve_date_expression
+
+    # A hint only needs a day, so noon stands in for "now": a same-day hint
+    # then never rolls a week forward because of the current clock time.
+    parsed = resolve_date_expression(
+        hint, today, datetime.combine(today, time(12, 0)))
+    return parsed.value if parsed.status == "ok" else None
+
+
+def _option_lines(rows: list[dict]) -> list[str]:
     lines = []
     for index, row in enumerate(rows[:4], 1):
         stamp = str(row.get("activity_dt") or "")[:16].replace("T", " ")
@@ -135,7 +156,7 @@ async def resolve_activity_targets(
             resolved.append(action)
             continue
 
-        date_hint = args.get("date_hint")
+        date_hint = _resolve_hint(args.get("date_hint"), snapshot)
         if _VAGUE_RE.match(raw):
             matches = _from_conversation(snapshot, activities)
             resolved_by = "context"

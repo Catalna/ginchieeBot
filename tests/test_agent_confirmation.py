@@ -59,18 +59,39 @@ class LedgerTests(unittest.IsolatedAsyncioTestCase):
     async def test_food_correction_replaces_owned_log_atomically(self):
         from services import nutrition_service
 
-        with patch.object(nutrition_service, "replace_food_log", new_callable=AsyncMock, return_value=[{"id": 20}]) as replace:
+        stored = {
+            "items": [{
+                "id": 20, "food_name": "nasi", "amount_g": 150.0,
+                "calories": 210.0, "protein_g": 4.0,
+                "carbs_g": 42.0, "fat_g": 0.5,
+            }],
+        }
+        with patch.object(
+            nutrition_service, "replace_food_log",
+            new_callable=AsyncMock, return_value=stored,
+        ) as replace:
             from services.agent.confirmation import execute_action
             result = await execute_action(
                 123,
                 "food.correct",
-                {"target": "17", "items": [{"food": "nasi", "grams": 150}]},
+                {
+                    "target": "17",
+                    "items": [{
+                        "food": "nasi", "grams": 150,
+                        "unit": "porsi", "calories": 210,
+                        "protein_g": 4, "carbs_g": 42, "fat_g": 0.5,
+                    }],
+                },
             )
 
         replace.assert_awaited_once()
         self.assertEqual(replace.await_args.args[0:2], (123, 17))
-        self.assertEqual(replace.await_args.args[2][0].food_name, "nasi")
-        self.assertEqual(result, "catatan makanan dikoreksi")
+        sent = replace.await_args.args[2][0]
+        self.assertEqual(sent.food_name, "nasi")
+        self.assertEqual(sent.unit, "porsi")
+        self.assertEqual(sent.calories, 210)
+        self.assertIn("dikoreksi", result)
+        self.assertIn("210 kcal", result)
 
     async def test_missing_activity_delete_is_not_reported_as_success(self):
         from services import activity_service

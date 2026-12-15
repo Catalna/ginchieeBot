@@ -5,9 +5,6 @@ argument schema, a deterministic validator, and a confirmation policy.
 Executors live in confirmation.py to keep this module pure and testable.
 """
 
-from datetime import date
-import re
-
 from google.generativeai import types
 
 
@@ -80,6 +77,7 @@ TOOL_REGISTRY: dict[str, dict] = {
             "items": _arr(_obj({
                 "food": _str(),
                 "grams": _number(),
+                "unit": _str(),
                 "calories": _number(),
                 "protein_g": _number(),
                 "carbs_g": _number(),
@@ -94,8 +92,19 @@ TOOL_REGISTRY: dict[str, dict] = {
     },
     "food.correct": {
         "description": "Koreksi catatan makanan yang sudah ada.",
-        "args": _schema({"target": _str(), "items": _arr(_obj({"food": _str()}))}, ["target"]),
-        "required": ["target"],
+        "args": _schema({
+            "target": _str(),
+            "items": _arr(_obj({
+                "food": _str(),
+                "grams": _number(),
+                "unit": _str(),
+                "calories": _number(),
+                "protein_g": _number(),
+                "carbs_g": _number(),
+                "fat_g": _number(),
+            }, ["food"])),
+        }, ["target", "items"]),
+        "required": ["target", "items"],
         "requires_confirmation": True,
         "preview": "koreksi makanan",
     },

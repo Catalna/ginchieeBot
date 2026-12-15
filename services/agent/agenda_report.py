@@ -13,12 +13,9 @@ import pytz
 _EDIT_VERBS = re.compile(
     r"\b(ubah|ganti|edit|hapus|tandai|selesai|koreksi|buatin|buatkan|bikin|"
     r"tambah|tambahin|ingetin|ingat|atur|jadwalkan|catat|catatin)\b", re.I)
-_TOPIC = re.compile(r"\b(agenda|jadwal|planning|rencana)\b", re.I)
+_TOPIC = re.compile(r"\b(agenda\w*|jadwal\w*|planning|rencana\w*)\b", re.I)
 _QUESTION = re.compile(
-    r"\?|apa|list|lihat|tampilkan|kedepan|ke depan", re.I)
-_DAYS_EN = (
-    "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday",
-)
+    r"\?|\b(apa|apakah|list|lihat|tampilkan|kedepan|ke depan)\b|ada jadwal", re.I)
 _DAYS_ID = (
     "Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu", "Minggu",
 )
@@ -38,6 +35,27 @@ def is_agenda_list_question(message: str) -> bool:
     if _EDIT_VERBS.search(text):
         return False
     return bool(_TOPIC.search(text) and _QUESTION.search(text))
+
+
+def _wanted_day(text: str, snapshot: dict) -> date | None:
+    """The single day a question refers to (besok/hari ini), if any."""
+    try:
+        today = date.fromisoformat(str(snapshot.get("context.today") or "")[:10])
+    except ValueError:
+        return None
+    if re.search(r"\bbesok\b", text, re.I):
+        return today + timedelta(days=1)
+    if re.search(r"\bhari\s+ini\b|\bsekarang\b", text, re.I):
+        return today
+    return None
+
+
+def agenda_report_day(message: str, snapshot: dict) -> str | None:
+    """ISO day an agenda-list question asks about; None means every day."""
+    if not is_agenda_list_question(message):
+        return None
+    wanted = _wanted_day(str(message or ""), snapshot)
+    return wanted.isoformat() if wanted else None
 
 
 def _zone(tz_name: str):
@@ -65,16 +83,7 @@ def collect_agenda_items(message: str, snapshot: dict) -> tuple[list[dict], str 
         or "Asia/Jakarta"
     )
     zone = _zone(tz_name)
-    try:
-        today = date.fromisoformat(str(snapshot.get("context.today") or "")[:10])
-    except ValueError:
-        today = None
-
-    wanted = None
-    if re.search(r"\bbesok\b", text, re.I) and today:
-        wanted = today + timedelta(days=1)
-    elif re.search(r"\bhari\s+ini\b|\bsekarang\b", text, re.I) and today:
-        wanted = today
+    wanted = _wanted_day(text, snapshot)
 
     items = []
     for row in snapshot.get("context.activities") or []:
@@ -104,7 +113,7 @@ def render_agenda_lines(items: list[dict], tz_name: str) -> str:
         return "Belum ada agenda tersimpan."
 
     zone = _zone(tz_name)
-    label = _TZ_LABEL.get(tz_name, "WIB")
+    zone_label = _TZ_LABEL.get(tz_name)
     lines: list[str] = []
     current = None
     shown = 0
@@ -126,7 +135,8 @@ def render_agenda_lines(items: list[dict], tz_name: str) -> str:
         )
         line = (
             f"{marker} {row.get('title') or 'Kegiatan'} — {day_label} · "
-            f"{dt.hour:02d}:{dt.minute:02d} {label}"
+            f"{dt.hour:02d}:{dt.minute:02d} "
+            f"{zone_label or dt.tzname() or 'WIB'}"
         )
         if row.get("notes"):
             line += f" ({str(row['notes'])[:60]})"

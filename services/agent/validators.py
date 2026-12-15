@@ -3,8 +3,45 @@
 from datetime import date
 import re
 
-_TIME_RE = __import__("re").compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 _TITLE_SENTENCE_RE = re.compile(r"[.!?]")
+_ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+#: Default portion when the model gives neither grams nor a known unit.
+DEFAULT_GRAMS = 100.0
+#: Units that mean "no conversion needed".
+_GRAM_UNITS = {"", "gram", "grams", "g", "gr"}
+#: Plural/compound spellings mapped onto the UNIT_TO_GRAM keys.
+_UNIT_ALIASES = {
+    "grams": "gram",
+    "g": "gram",
+    "gr": "gram",
+    "potongan": "potong",
+    "porsian": "porsi",
+    "sendok makan": "sdm",
+    "sendok teh": "sdt",
+    "mangkok": "mangkuk",
+    "kilograms": "kg",
+    "kilogram": "kg",
+    "litre": "liter",
+    "l": "liter",
+}
+
+
+def _grams_for(unit: str, explicit: object) -> float:
+    """Turn an optional gram amount or a named unit into a sane gram value."""
+    if explicit is not None:
+        try:
+            value = float(explicit)
+        except (TypeError, ValueError):
+            return DEFAULT_GRAMS
+        # 0g, negative and absurd values would silently poison the day total.
+        return value if 0 < value <= 5000 else DEFAULT_GRAMS
+    if unit not in _GRAM_UNITS:
+        from nutrition.parser import UNIT_TO_GRAM
+
+        if unit in UNIT_TO_GRAM:
+            return UNIT_TO_GRAM[unit]
+    return DEFAULT_GRAMS
 
 
 def _valid_date(value: str) -> bool:
@@ -81,23 +118,22 @@ def validate_tool_call(name: str, args: dict) -> tuple[bool, str, dict]:
             return False, "invalid_time" if parsed.status == "invalid" else f"{parsed.status}_time", cleaned
         cleaned["time"] = parsed.value
     if cleaned.get("date_hint"):
+        # Natural-language hints ("besok", "senin") stay unresolved here: only
+        # the resolver knows the user's date and timezone. Resolving them with
+        # the server clock used to shift hints to the wrong day near midnight.
         hint = str(cleaned["date_hint"]).strip()
-        if not _valid_date(hint):
-            from datetime import datetime
-            from services.agent.date_parser import resolve_date_expression
-
-            today = date.today()
-            parsed = resolve_date_expression(hint, today, datetime.now())
-            if parsed.status != "ok" or not parsed.value:
-                return False, "invalid_date_hint", cleaned
-            cleaned["date_hint"] = parsed.value
+        if not hint or len(hint) > 40:
+            return False, "invalid_date_hint", cleaned
+        if _ISO_DATE_RE.match(hint) and not _valid_date(hint):
+            cleaned["date_hint"] = ""
+            return False, "invalid_date_hint", cleaned
+        cleaned["date_hint"] = hint
     if cleaned.get("date") and not _valid_date(cleaned["date"]):
         cleaned["date"] = ""
         return False, "invalid_date", cleaned
     if cleaned.get("start_date") and not _valid_date(cleaned["start_date"]):
         cleaned["start_date"] = ""
         return False, "invalid_date", cleaned
-
 
     if name in {"food.log", "food.correct"} and "items" in cleaned:
         items = cleaned["items"]
@@ -110,19 +146,13 @@ def validate_tool_call(name: str, args: dict) -> tuple[bool, str, dict]:
             food = str(item.get("food") or item.get("name") or "").strip()
             if not food:
                 continue
-            entry = {"food": food}
-            if item.get("grams") is not None:
-                try:
-                    entry["grams"] = float(item["grams"])
-                except (TypeError, ValueError):
-                    entry["grams"] = 100.0
-            elif item.get("unit"):
-                from nutrition.parser import UNIT_TO_GRAM
-
-                unit = str(item["unit"]).lower().strip()
-                entry["grams"] = UNIT_TO_GRAM.get(unit, 100.0)
-            else:
-                entry["grams"] = 100.0
+            unit = str(item.get("unit") or "").strip().lower()
+            unit = _UNIT_ALIASES.get(unit, unit)
+            entry = {
+                "food": food,
+                "unit": unit or "gram",
+                "grams": _grams_for(unit, item.get("grams")),
+            }
             for key in ("calories", "protein_g", "carbs_g", "fat_g"):
                 if item.get(key) is None:
                     continue
@@ -137,6 +167,8 @@ def validate_tool_call(name: str, args: dict) -> tuple[bool, str, dict]:
         if not normalised:
             return False, "invalid_items", cleaned
         cleaned["items"] = normalised
+    if name == "food.correct" and not cleaned.get("items"):
+        return False, "missing_items", cleaned
 
     days = cleaned.get("days")
     if days is not None:

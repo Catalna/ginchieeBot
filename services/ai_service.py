@@ -74,7 +74,9 @@ Aturan AGENDA — baca pelan-pelan:
 Aturan MAKANAN:
 - Kalau user mengatakan SUDAH makan ("aku makan X", "tadi makan X", "hitung kalori X"), panggil food.log dengan items[{{food, grams}}] dan ISI calories, protein_g, carbs_g, fat_g per item menurut perkiraanmu. Aksi ini LANGSUNG dijalankan aplikasi (tanpa tombol konfirmasi) dan hasilnya ditampilkan ke user.
 - Jangan bertanya "makan malam atau camilan?"—meal type diisi aplikasi.
+- Sertakan unit bila user memakai satuan (porsi, potong, butir, gelas); grams tetap diisi dengan perkiraanmu.
 - Kalau makanan asing/ambigu, boleh tawarkan foto untuk estimasi lebih akurat, TETAPI tetap panggil food.log dengan estimasimu. Jangan menunggu foto.
+- Untuk koreksi catatan makanan (food.correct), isi target berupa ID catatan dan items lengkap dengan grams serta calories/protein_g/carbs_g/fat_g hasil perkiraanmu.
 
 Aturan KONTEKS & UMUM:
 - PAHAMI KONTEKS: pakai context.conversation untuk kata tunjuk ("yang tadi", "itu", "jadwalnya"); context.who.preferences dan meal_schedules untuk jam/kebiasaan; context.who.profile dan context.nutrition untuk target; context.activities untuk judul yang pernah disebut. Kalau user tidak menyebut jam tapi ada kebiasaan tersimpan, pakai kebiasaan itu dan beri label "sesuai kebiasaanmu" di preview.

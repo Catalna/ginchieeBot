@@ -152,9 +152,9 @@ async def log_food_items(
         log_id = await db.execute(
             """
             INSERT INTO food_logs
-                (user_id, date, meal_type, food_name, amount_g,
+                (user_id, date, meal_type, food_name, amount_g, unit,
                  calories, protein_g, carbs_g, fat_g)
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
             RETURNING id
             """,
             (
@@ -163,6 +163,7 @@ async def log_food_items(
                 meal,
                 item.food_name,
                 item.amount_g,
+                item.unit or "gram",
                 nutrition.calories,
                 nutrition.protein_g,
                 nutrition.carbs_g,
@@ -174,10 +175,12 @@ async def log_food_items(
             "id": log_id,
             "food_name": item.food_name,
             "amount_g": item.amount_g,
+            "unit": item.unit or "gram",
             "calories": nutrition.calories,
             "protein_g": nutrition.protein_g,
             "carbs_g": nutrition.carbs_g,
             "fat_g": nutrition.fat_g,
+            "estimate_confidence": item.estimate_confidence,
         })
 
     logger.info("Logged %d food item(s) for user %s on %s", len(logged), user_id, day)
@@ -191,7 +194,7 @@ async def get_food_logs_by_ids(user_id: int, ids: list[int]) -> list[dict]:
     db = await get_db()
     rows = await db.execute(
         """
-        SELECT id, food_name, amount_g, calories, protein_g, carbs_g, fat_g
+        SELECT id, food_name, amount_g, unit, calories, protein_g, carbs_g, fat_g
         FROM food_logs
         WHERE user_id = $1 AND id = ANY($2)
         """,
@@ -212,27 +215,50 @@ async def log_food_with_estimates(
     remains only the deterministic fallback when the model is unavailable.
     """
     if ai_service is not None and items:
-        text = ", ".join(f"{item.food_name} {item.amount_g:.0f}g" for item in items)
+        text = ", ".join(
+            f"{item.food_name} {item.amount_g:.0f}g"
+            + (f" ({item.unit})" if item.unit and item.unit != "gram" else "")
+            for item in items
+        )
+
+        def _mark_unestimated() -> None:
+            for item in items:
+                item.estimate_confidence = "low"
+
         try:
             estimates = await parse_food_from_llm(text, ai_service)
             by_name = {item.food_name.casefold(): item for item in estimates}
+            matched = set()
             for item in items:
                 estimated = by_name.get(item.food_name.casefold())
                 if estimated is None:
                     continue
+                matched.add(item.food_name.casefold())
                 for key in ("calories", "protein_g", "carbs_g", "fat_g"):
                     value = getattr(estimated, key)
                     if value is not None and value > 0:
                         setattr(item, key, value)
+                if (
+                    estimated.unit
+                    and estimated.unit != "gram"
+                    and item.unit in {"", "gram"}
+                ):
+                    item.unit = estimated.unit
                 item.estimate_confidence = estimated.estimate_confidence
+            # An item the model did not cover is a fallback estimate: flag it so
+            # the reply points at the koreksi button instead of pretending.
+            for item in items:
+                if item.food_name.casefold() not in matched:
+                    item.estimate_confidence = "low"
         except Exception as exc:
             logger.warning("Food estimation failed; using deterministic fallback: %s", exc)
+            _mark_unestimated()
 
     meal = split_meal_type(meal_type) or await infer_meal_type(user_id)
     logged = await log_food_items(user_id, items, meal)
-    ids = [row["id"] for row in logged]
+    ids = [int(row["id"]) for row in logged]
     stored = await get_food_logs_by_ids(user_id, ids)
-    if len(stored) != len(logged):
+    if sorted(int(row["id"]) for row in stored) != sorted(ids):
         raise ValueError("cross-check gagal: sebagian catatan tidak ditemukan")
     return logged
 
@@ -328,7 +354,8 @@ async def get_today_food_logs(user_id: int, date_str: Optional[str] = None) -> l
 
     rows = await db.execute(
         """
-        SELECT id, food_name, amount_g, calories, protein_g, carbs_g, fat_g, meal_type, logged_at
+        SELECT id, food_name, amount_g, unit, calories, protein_g, carbs_g, fat_g,
+               meal_type, logged_at
         FROM food_logs
         WHERE user_id = $1 AND date = $2
         ORDER BY id ASC
@@ -345,7 +372,8 @@ async def get_recent_food_logs(user_id: int, date_str: Optional[str] = None, lim
 
     rows = await db.execute(
         """
-        SELECT id, food_name, amount_g, calories, protein_g, carbs_g, fat_g, meal_type, logged_at
+        SELECT id, food_name, amount_g, unit, calories, protein_g, carbs_g, fat_g,
+               meal_type, logged_at
         FROM food_logs
         WHERE user_id = $1 AND date = $2
         ORDER BY id DESC
@@ -509,7 +537,8 @@ async def get_food_log(user_id: int, log_id: int) -> Optional[dict]:
     db = await get_db()
     row = await db.execute(
         """
-        SELECT id, food_name, meal_type, amount_g, calories, protein_g, carbs_g, fat_g, date, logged_at
+        SELECT id, food_name, meal_type, amount_g, unit, calories, protein_g,
+               carbs_g, fat_g, date, logged_at
         FROM food_logs
         WHERE id = $1 AND user_id = $2
         """,
@@ -524,19 +553,21 @@ async def replace_food_log(
     items: list[ParsedFoodItem],
     log_date: Optional[str] = None,
     meal_type: Optional[str] = None,
-) -> list[dict]:
+) -> dict:
     """Replace one entry with a corrected set of items, atomically.
 
     Used for 'salah, yang bener itu ...' corrections: the old row is removed and
     the corrected items are inserted inside one transaction, so a failure cannot
     leave the user with neither the old nor the new data.
+
+    Returns an empty dict when the target row is not owned by the user.
     """
     db = await get_db()
     day = await resolve_day(user_id, log_date)
 
     existing = await get_food_log(user_id, log_id)
     if not existing:
-        return []
+        return {}
 
     old_amount = float(existing["amount_g"]) or 0
     old_cal = float(existing["calories"]) or 0
@@ -560,13 +591,14 @@ async def replace_food_log(
             new_id = await tx.execute(
                 """
                 INSERT INTO food_logs
-                    (user_id, date, meal_type, food_name, amount_g,
+                    (user_id, date, meal_type, food_name, amount_g, unit,
                      calories, protein_g, carbs_g, fat_g)
-                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
                 RETURNING id
                 """,
                 (
                     user_id, day, meal, item.food_name, item.amount_g,
+                    item.unit or "gram",
                     nutrition.calories, nutrition.protein_g, nutrition.carbs_g, nutrition.fat_g,
                 ),
             ).fetchval()
@@ -575,6 +607,7 @@ async def replace_food_log(
                 "id": new_id,
                 "food_name": item.food_name,
                 "amount_g": item.amount_g,
+                "unit": item.unit or "gram",
                 "calories": nutrition.calories,
                 "protein_g": nutrition.protein_g,
                 "carbs_g": nutrition.carbs_g,

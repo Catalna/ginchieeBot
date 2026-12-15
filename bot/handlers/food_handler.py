@@ -10,7 +10,6 @@ from telegram import Update
 from telegram.ext import CommandHandler, ContextTypes
 
 from services.nutrition_service import (
-    get_adaptive_target,
     get_daily_progress,
     get_nutrition_history,
     log_food_from_text,

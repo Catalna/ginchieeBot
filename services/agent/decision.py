@@ -42,8 +42,6 @@ def _time_evidence_ok(prompt: str, title: str, time_value: str) -> bool:
         nearest = min(times, key=lambda item: abs(item[0] - found.start()))
         if nearest[1] == time_value:
             return True
-    # A bare "jam 1" has no pagi/siang marker, but a meal word in the title
-    # disambiguates it: makan/siang -> lunch window, sarapan -> morning.
     try:
         hour = int(time_value.split(":")[0])
     except (TypeError, ValueError):
@@ -52,6 +50,8 @@ def _time_evidence_ok(prompt: str, title: str, time_value: str) -> bool:
     for match in re.finditer(r"\b(?:jam|pukul)\s*(\d{1,2})\b", prompt, re.I):
         if int(match.group(1)) == hour:
             return True
+    # A meal word in the title disambiguates a bare hour: makan/siang -> lunch
+    # window, sarapan -> morning, malam -> evening.
     if any(word in needle for word in ("makan", "siang", "lunch")) and 11 <= hour <= 15:
         return True
     if "sarapan" in needle and 5 <= hour <= 10:
@@ -126,10 +126,15 @@ def normalize_decision(
             for call in function_calls if isinstance(call, dict)
         ]
     actions = []
+    dropped_food_tools: set[str] = set()
     for raw in actions_raw or []:
         cleaned = _clean_action(raw)
         if cleaned:
             actions.append(cleaned)
+        elif isinstance(raw, dict):
+            dropped = str(raw.get("tool") or raw.get("name") or "")
+            if dropped in {"food.log", "food.correct"}:
+                dropped_food_tools.add(dropped)
 
     clarification = payload.get("clarification")
     if not isinstance(clarification, dict):
@@ -303,6 +308,19 @@ def normalize_decision(
             ),
             "options": [],
         }
+
+    if not actions and not clarification and dropped_food_tools:
+        if "food.correct" in dropped_food_tools:
+            question = (
+                "Catatan makanan mana yang mau dikoreksi, dan isinya jadi apa? "
+                "Sebut nama serta porsinya ya (contoh: nasi 150g)."
+            )
+        else:
+            question = (
+                "Detail makanannya belum jelas buat aku catat. Sebut nama dan "
+                "porsinya ya (contoh: nasi 150g atau 1 porsi mie ayam)."
+            )
+        clarification = {"question": question, "options": []}
 
     needs_confirmation = any(
         TOOL_REGISTRY.get(a["tool"], {}).get("requires_confirmation", False)

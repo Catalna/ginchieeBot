@@ -399,9 +399,13 @@ async def _try_agent_turn(update, context, user_id: int, text: str, ai_service) 
         else:
             state["draft"] = None
         model_response = str(result.get("response") or "")
+        # A verified immediate write (food.log already cross-checked in the DB)
+        # is allowed to say "tercatat"; the guard only protects unexecuted work.
+        verified_write = bool(result.get("food_action_keyboard"))
         if (
             (result.get("claims_saved") or _claims_saved(model_response))
             and kind != "proposal"
+            and not verified_write
         ):
             reply = "Aku belum menyimpan apa pun ya—tunggu konfirmasi dulu 🌸"
         await update.message.reply_text(reply, reply_markup=markup)
@@ -536,12 +540,34 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
         from nutrition.parser import parse_food_from_llm
         from services.nutrition_service import replace_food_log
 
-        items = await parse_food_from_llm(text, ai_service)
-        if items:
-            await replace_food_log(user_id, int(pending_food["id"]), items)
-            reply = "✅ oke, catatannya aku koreksi ya"
-        else:
-            reply = "hmm, aku nggak nemu makanannya. coba sebut lagi ya"
+        try:
+            items = await parse_food_from_llm(text, ai_service)
+            if not items:
+                reply = "hmm, aku nggak nemu makanannya. coba sebut lagi ya"
+            else:
+                replaced = await replace_food_log(
+                    user_id, int(pending_food["id"]), items)
+                rows = (
+                    replaced.get("items")
+                    if isinstance(replaced, dict) else None
+                ) or []
+                if not rows:
+                    reply = (
+                        "⚠️ catatan itu sudah tidak ada—coba tekan ✏️ koreksi "
+                        "dari pesan sebelumnya ya")
+                else:
+                    detail = "; ".join(
+                        f"{row.get('food_name')} "
+                        f"({float(row.get('amount_g') or 0):.0f}g) — "
+                        f"{float(row.get('calories') or 0):.0f} kcal"
+                        for row in rows
+                    )
+                    reply = "✅ oke, catatannya aku koreksi ya"
+                    if detail:
+                        reply += f"\n{detail}"
+        except Exception:
+            logger.exception("Food correction failed")
+            reply = "⚠️ gagal mengoreksi catatan itu—coba tekan koreksi lagi ya"
         context.user_data.pop(KEY_FOOD_CORRECT, None)
         await update.message.reply_text(reply)
         await _remember(user_id, text, reply)

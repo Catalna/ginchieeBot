@@ -31,6 +31,47 @@ def classify_confirmation(text: str) -> str | None:
     return None
 
 
+def _parsed_food_items(entries: object) -> list:
+    """Build ParsedFoodItem objects from validated tool args."""
+    from nutrition.parser import ParsedFoodItem
+
+    items = []
+    for entry in entries or []:
+        if not isinstance(entry, dict):
+            continue
+        name = str(entry.get("food") or "").strip()
+        if not name:
+            continue
+        grams = float(entry.get("grams") or 100.0)
+        items.append(ParsedFoodItem(
+            food_name=name,
+            amount_g=grams,
+            unit=str(entry.get("unit") or "gram"),
+            amount_raw=f"{grams:g}g",
+            calories=entry.get("calories"),
+            protein_g=entry.get("protein_g"),
+            carbs_g=entry.get("carbs_g"),
+            fat_g=entry.get("fat_g"),
+        ))
+    return items
+
+
+def _food_row_detail(row: dict) -> str:
+    """One verifiable line per persisted food row (portion, kcal, macros)."""
+    amount = float(row.get("amount_g") or 0)
+    unit = str(row.get("unit") or "").strip().lower()
+    portion = f"{amount:.0f}g"
+    if unit and unit not in {"gram", "g", "gr"}:
+        portion += f", {unit}"
+    return (
+        f"{row.get('food_name') or 'makanan'} ({portion}) — "
+        f"{float(row.get('calories') or 0):.0f} kcal · "
+        f"P {float(row.get('protein_g') or 0):.0f}g · "
+        f"K {float(row.get('carbs_g') or 0):.0f}g · "
+        f"L {float(row.get('fat_g') or 0):.0f}g"
+    )
+
+
 def _target_id(value: object) -> int:
     match = re.fullmatch(r"(?:id:)?\s*(\d+)\s*", str(value or ""), re.I)
     if not match or int(match.group(1)) <= 0:
@@ -60,37 +101,22 @@ async def execute_action(user_id: int, tool: str, args: dict, ai_service=None):
             raise ValueError("cross-check gagal: jadwal tidak ditemukan setelah disimpan")
         return f"jadwal {args['title']} tersimpan"
     if tool == "food.log":
-        from nutrition.parser import ParsedFoodItem
         from services.nutrition_service import log_food_with_estimates
 
-        items = []
-        for entry in args.get("items") or []:
-            items.append(ParsedFoodItem(
-                food_name=str(entry.get("food") or "").strip(),
-                amount_g=float(entry.get("grams") or 100.0),
-                unit=str(entry.get("unit") or "gram"),
-                amount_raw=f"{float(entry.get('grams') or 100.0):g}g",
-                calories=entry.get("calories"),
-                protein_g=entry.get("protein_g"),
-                carbs_g=entry.get("carbs_g"),
-                fat_g=entry.get("fat_g"),
-            ))
-        if not items or not any(item.food_name for item in items):
+        items = _parsed_food_items(args.get("items"))
+        if not items:
             raise ValueError("makanan belum jelas")
         logged = await log_food_with_estimates(
             user_id, items, meal_type=args.get("meal_type"), ai_service=ai_service
         )
-        parts = []
-        for row in logged:
-            parts.append(
-                f"{row['food_name']} ({row['amount_g']:.0f}g) — "
-                f"{row['calories']:.0f} kcal · P {row['protein_g']:.0f}g · "
-                f"K {row['carbs_g']:.0f}g · L {row['fat_g']:.0f}g"
-            )
         return {
-            "detail": "; ".join(parts),
+            "detail": "; ".join(_food_row_detail(row) for row in logged),
             "items": logged,
             "ids": [int(row["id"]) for row in logged],
+            "low_confidence": any(
+                str(row.get("estimate_confidence") or "") == "low"
+                for row in logged
+            ),
         }
     if tool == "food.delete":
         from services.nutrition_service import delete_food_log
@@ -100,19 +126,9 @@ async def execute_action(user_id: int, tool: str, args: dict, ai_service=None):
             raise ValueError("catatan makanan tidak ditemukan")
         return f"catatan {deleted.get('food_name') or 'makanan'} dihapus"
     if tool == "food.correct":
-        from nutrition.parser import ParsedFoodItem
         from services.nutrition_service import replace_food_log
 
-        items = [
-            ParsedFoodItem(
-                food_name=str(item["food"]),
-                amount_g=float(item.get("grams") or 100.0),
-                unit="gram",
-                amount_raw=f"{float(item.get('grams') or 100.0):g}g",
-            )
-            for item in args.get("items") or []
-            if str(item.get("food") or "").strip()
-        ]
+        items = _parsed_food_items(args.get("items"))
         if not items:
             raise ValueError("makanan pengganti belum jelas")
         replaced = await replace_food_log(
@@ -120,7 +136,9 @@ async def execute_action(user_id: int, tool: str, args: dict, ai_service=None):
         )
         if not replaced:
             raise ValueError("catatan makanan tidak ditemukan")
-        return "catatan makanan dikoreksi"
+        rows = (replaced.get("items") if isinstance(replaced, dict) else None) or []
+        detail = "; ".join(_food_row_detail(row) for row in rows)[:400]
+        return "catatan makanan dikoreksi" + (f": {detail}" if detail else "")
     if tool == "activity.delete":
         from services.activity_service import delete_activity
 

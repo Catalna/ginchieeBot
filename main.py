@@ -40,13 +40,9 @@ from telegram.ext import (
 from telegram.request import HTTPXRequest
 
 from config.settings import (
-    ADMIN_USER_ID,
     ALLOWED_USER_IDS,
     GEMINI_MODEL,
-    INACTIVITY_CHECKIN_HOUR,
-    INACTIVITY_DAYS,
     LOG_LEVEL,
-    MONITORED_USER_ID,
     TELEGRAM_BOT_TOKEN,
 )
 from database.connection import close_db, init_db

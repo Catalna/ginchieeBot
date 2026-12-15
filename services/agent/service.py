@@ -1,86 +1,21 @@
 """Agent service: one bounded snapshot, one LLM call, one normalized decision."""
 
 import asyncio
+from datetime import date, datetime
 import logging
 import re
-from datetime import datetime
 from typing import Any
 
+from services.agent.agenda_report import (
+    agenda_report_day,
+    build_agenda_bubble,
+    is_agenda_list_question,
+)
 from services.agent.confirmation import ConfirmationLedger
 from services.agent.decision import normalize_decision
 from services.agent.tools import TOOL_REGISTRY
 
 logger = logging.getLogger(__name__)
-
-
-def _stored_agenda_report(message: str, snapshot: dict) -> str | None:
-    """Render agenda answers from persisted datetimes, never from LLM prose."""
-    if not re.search(r"\b(agenda|jadwal)\b", message, re.I):
-        return None
-    if not re.search(r"\?|apa saja|ada jadwal|jadwal apa|lihat agenda|tampilkan", message, re.I):
-        return None
-
-    from datetime import date, timedelta
-    import pytz
-    from services.activity_service import format_activity_datetime
-
-    today_text = str(snapshot.get("context.today") or "")[:10]
-    try:
-        today = date.fromisoformat(today_text)
-    except ValueError:
-        return None
-    user = ((snapshot.get("context.who") or {}).get("user") or {})
-    tz_name = str(user.get("timezone") or "Asia/Jakarta")
-    try:
-        zone = pytz.timezone(tz_name)
-    except pytz.UnknownTimeZoneError:
-        tz_name = "Asia/Jakarta"
-        zone = pytz.timezone(tz_name)
-    wanted_day = today + timedelta(days=1) if re.search(r"\bbesok\b", message, re.I) else (
-        today if re.search(r"\bhari ini\b|\bsekarang\b", message, re.I) else None
-    )
-    lines = []
-    for activity in snapshot.get("context.activities") or []:
-        raw_dt = activity.get("activity_dt")
-        if not raw_dt:
-            continue
-        try:
-            dt = raw_dt if isinstance(raw_dt, datetime) else datetime.fromisoformat(
-                str(raw_dt).replace("Z", "+00:00")
-            )
-        except ValueError:
-            logger.warning("Skipping malformed stored activity datetime: %r", raw_dt)
-            continue
-        local_dt = zone.localize(dt) if dt.tzinfo is None else dt.astimezone(zone)
-        if wanted_day and local_dt.date() != wanted_day:
-            continue
-        formatted = format_activity_datetime(raw_dt, tz_name=tz_name)
-        lines.append(f"- {activity.get('title') or 'Kegiatan'} — {formatted}")
-    if not lines:
-        suffix = f" untuk {wanted_day.isoformat()}" if wanted_day else ""
-        return f"Belum ada agenda tersimpan{suffix}."
-    return "Agenda tersimpan:\n" + "\n".join(lines)
-
-
-def _agenda_report_day(message: str, snapshot: dict) -> str | None:
-    """Return a local ISO day for supported relative-day agenda questions."""
-    if not re.search(r"\b(agenda|jadwal)\b", message, re.I):
-        return None
-    if not re.search(r"\?|apa saja|ada jadwal|jadwal apa|lihat agenda|tampilkan", message, re.I):
-        return None
-    try:
-        today = datetime.fromisoformat(
-            str(snapshot.get("context.today") or "")[:10]
-        ).date()
-    except ValueError:
-        return None
-    if re.search(r"\bbesok\b", message, re.I):
-        from datetime import timedelta
-
-        return (today + timedelta(days=1)).isoformat()
-    if re.search(r"\bhari ini\b|\bsekarang\b", message, re.I):
-        return today.isoformat()
-    return None
 
 
 def _default_deps() -> dict[str, Any]:
@@ -195,7 +130,7 @@ class AgentService:
         """Run exactly one LLM call and return a normalized decision."""
         deps = deps if deps is not None else _default_deps()
         snapshot = snapshot if snapshot is not None else await self._snapshot(user_id, deps)
-        report_day = _agenda_report_day(message, snapshot)
+        report_day = agenda_report_day(message, snapshot)
         report_read_failed = False
         read_for_day = deps.get("activities_for_day")
         if report_day and read_for_day:
@@ -215,6 +150,8 @@ class AgentService:
                 for key in ("phase", "draft", "clarification", "started_at")
             }
         raw = await self.ai.agent_decide(message, snapshot)
+        immediate: list = []
+        details: list[str] = []
         decision = normalize_decision(
             raw,
             message=message,
@@ -235,12 +172,10 @@ class AgentService:
 
         # 2. Deterministic date resolution + past-time rollover.
         if not resolver_clarification:
-            from datetime import date as _date, datetime as _datetime
-
             from services.agent.date_parser import resolve_activity_datetime
 
             try:
-                today_date = _date.fromisoformat(
+                today_date = date.fromisoformat(
                     str(snapshot.get("context.today") or "")[:10])
             except ValueError:
                 today_date = None
@@ -253,9 +188,9 @@ class AgentService:
                     or APP_TIMEZONE
                 )
                 try:
-                    now_dt = _datetime.now(pytz.timezone(tz_name))
+                    now_dt = datetime.now(pytz.timezone(tz_name))
                 except pytz.UnknownTimeZoneError:
-                    now_dt = _datetime.now(pytz.timezone(APP_TIMEZONE))
+                    now_dt = datetime.now(pytz.timezone(APP_TIMEZONE))
                 ambiguous_date = False
                 for action in decision["actions"]:
                     if action["tool"] not in {"activity.create", "activity.update"}:
@@ -304,7 +239,6 @@ class AgentService:
             from services.agent.confirmation import execute_action
 
             remaining = []
-            immediate = []
             for action in decision["actions"]:
                 if TOOL_REGISTRY.get(action["tool"], {}).get("executes_immediate"):
                     try:
@@ -319,12 +253,8 @@ class AgentService:
                     remaining.append(action)
             decision["actions"] = remaining
             decision["immediate_results"] = immediate
-            if decision.get("execution_failed"):
-                decision["response"] = (
-                    f"⚠️ Gagal menyimpan: {decision['execution_failed']}."
-                )
             if immediate:
-                details = [
+                details[:] = [
                     item["detail"] if isinstance(item, dict) else str(item)
                     for item in immediate
                 ]
@@ -333,6 +263,10 @@ class AgentService:
                     for item in immediate if isinstance(item, dict)
                     for value in item.get("ids", [])
                 ]
+                low_confidence = any(
+                    isinstance(item, dict) and item.get("low_confidence")
+                    for item in immediate
+                )
                 failed = str(decision.get("execution_failed") or "")
                 if failed:
                     decision["response"] = (
@@ -350,6 +284,16 @@ class AgentService:
                     decision["response"] = (
                         f"{base}\n\n✅ Tercatat (perkiraan):\n" + "; ".join(details))
                     decision["food_action_keyboard"] = ids
+                    # A verified database write is a legitimate "saved" claim.
+                    decision["claims_saved"] = True
+                    if low_confidence:
+                        decision["response"] += (
+                            "\n\nPorsinya masih perkiraan kasar—tekan ✏️ koreksi "
+                            "kalau kurang pas ya.")
+            elif decision.get("execution_failed"):
+                decision["response"] = (
+                    f"⚠️ Gagal menyimpan: {decision['execution_failed']}."
+                )
             decision["needs_confirmation"] = bool(decision["actions"]) and any(
                 TOOL_REGISTRY.get(action["tool"], {}).get("requires_confirmation", False)
                 for action in decision["actions"]
@@ -365,32 +309,26 @@ class AgentService:
             )
 
         # 4. Agenda-list questions get the deterministic 3-part bubble.
-        from services.agent.agenda_report import (
-            build_agenda_bubble, is_agenda_list_question,
-        )
-
-        if is_agenda_list_question(message) and not report_read_failed:
+        # A food write that just happened is never replaced by a list answer.
+        if is_agenda_list_question(message) and not report_read_failed and not immediate:
+            if not report_day:
+                # The LLM snapshot only holds the nearest few rows; the list
+                # itself must be complete, so re-read the upcoming agendas.
+                all_rows_fn = deps.get("activities_all")
+                if all_rows_fn:
+                    try:
+                        rows = all_rows_fn(user_id)
+                        if asyncio.iscoroutine(rows) or isinstance(rows, asyncio.Future):
+                            rows = await rows
+                        snapshot = dict(snapshot)
+                        snapshot["context.activities"] = list(rows or [])
+                    except Exception:
+                        logger.exception("Agent agenda list read failed")
             bubble, _ = await build_agenda_bubble(message, snapshot, self.ai)
             decision.update(
                 kind="answer", response=bubble, actions=[], clarification={},
                 needs_confirmation=False,
             )
-        else:
-            read_only_turn = all(
-                not TOOL_REGISTRY.get(action.get("tool"), {}).get(
-                    "requires_confirmation", False
-                )
-                for action in decision["actions"]
-            )
-            if not report_read_failed and read_only_turn:
-                report = _stored_agenda_report(message, snapshot)
-                if report is not None:
-                    decision["response"] = report
-                    if decision["kind"] != "answer":
-                        decision.update(
-                            kind="answer", actions=[], clarification={},
-                            needs_confirmation=False,
-                        )
 
         result = {**decision, "snapshot": snapshot, "user_id": user_id}
 

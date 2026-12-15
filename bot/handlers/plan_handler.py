@@ -15,8 +15,8 @@ import secrets
 import time
 from datetime import date
 
-from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
-from telegram.ext import CallbackQueryHandler, ContextTypes
+from telegram import InlineKeyboardButton, InlineKeyboardMarkup
+from telegram.ext import CallbackQueryHandler
 
 from services.personality import strip_markdown_for_telegram
 from services.planning_service import validate_plan_items
