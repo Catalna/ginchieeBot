@@ -101,6 +101,27 @@ class AgentServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["actions"], [])
         self.assertIn("belum ada agenda tersimpan", result["response"].lower())
 
+    async def test_gathered_user_and_profile_are_unpacked(self):
+        # The default `user` dependency uses asyncio.gather(), which returns a
+        # LIST. A real snapshot must not hand that list to code expecting a
+        # user dict (timezone lookup in Step 2, bubble rendering, etc.).
+        ai = AsyncMock()
+        ai.agent_decide.return_value = {"response": "halo", "actions": []}
+        deps = {
+            "user": AsyncMock(return_value=[
+                {"name": "Ayy", "timezone": "Asia/Jakarta"},
+                {"calories": 2000},
+            ]),
+            "today": AsyncMock(return_value="2026-12-16"),
+        }
+
+        result = await AgentService(ai).turn(123, "halo", deps=deps)
+
+        self.assertEqual(result["kind"], "answer")
+        who = result["snapshot"]["context.who"]
+        self.assertEqual(who["user"]["timezone"], "Asia/Jakarta")
+        self.assertEqual(who["profile"]["calories"], 2000)
+
     async def test_turn_uses_one_llm_call(self):
         ai = AsyncMock()
         ai.agent_decide.return_value = {"response": "halo", "actions": []}

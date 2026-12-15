@@ -101,7 +101,15 @@ class AgentService:
             call("today", user_id),
             call("now", user_id),
         )
-        user, profile = (user_data if isinstance(user_data, tuple) else (user_data, None))
+        # asyncio.gather() returns a LIST, not a tuple. The default `user`
+        # dependency gathers get_user + get_diet_profile, so treat any 2-item
+        # sequence as (user, profile) and keep a plain dict as just the user.
+        # Passing the list through made context.who.user a list and crashed
+        # every real snapshot at the timezone lookup.
+        if isinstance(user_data, (list, tuple)) and len(user_data) == 2:
+            user, profile = user_data
+        else:
+            user, profile = user_data, None
         return {
             "time.local": str(now or ""),
             "context.today": str(today or ""),
