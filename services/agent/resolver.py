@@ -37,8 +37,8 @@ def _candidates(activities: list[dict], needle: str, date_hint: str | None) -> l
 
     exact = [row for row in pool if _norm(row.get("title")) == needle]
     if exact:
-        # Keep similarly-named rows (e.g. "Jogging" + "Jogging pagi") so an
-        # ambiguous reference is surfaced instead of silently picking one.
+        # Keep similarly-named rows so an ambiguous reference is surfaced
+        # instead of silently picking one.
         broader = [
             row for row in pool
             if row not in exact and needle in _norm(row.get("title"))

@@ -265,9 +265,23 @@ class AgentService:
                     parsed = resolve_activity_datetime(
                         message, str(action["args"]["time"]), today_date, now_dt)
                     if parsed.status == "ok":
-                        if parsed.source == "assumption" and parsed.label:
+                        if (
+                            action["tool"] == "activity.create"
+                            and parsed.source == "assumption"
+                            and parsed.label
+                        ):
                             action["args"]["assumption_note"] = parsed.label
-                        if not action["args"].get("date") or parsed.source == "user":
+                        # An edit keeps the stored date unless the user names a
+                        # new one. Never silently move an existing agenda.
+                        if action["tool"] == "activity.create" and (
+                            not action["args"].get("date") or parsed.source == "user"
+                        ):
+                            action["args"]["date"] = parsed.value
+                        elif (
+                            action["tool"] == "activity.update"
+                            and parsed.source == "user"
+                            and not action["args"].get("date")
+                        ):
                             action["args"]["date"] = parsed.value
                     elif parsed.status == "ambiguous":
                         ambiguous_date = True

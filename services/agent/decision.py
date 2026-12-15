@@ -216,13 +216,20 @@ def normalize_decision(
                 match = re.fullmatch(r"(?:id:\s*)?(\d+)", target, re.I)
                 rows = snapshot.get(domain) or []
                 owned_ids = {str(row.get("id")) for row in rows if row.get("id") is not None}
-                if not match or match.group(1) not in owned_ids:
+                if not match:
+                    # A name/vague reference is resolved later by resolver.py
+                    # against ALL owned activities. Keep the action alive.
+                    if domain != "context.activities":
+                        ambiguous_target = True
+                        continue
+                elif match.group(1) not in owned_ids:
                     ambiguous_target = True
                     continue
-                row = next(row for row in rows if str(row.get("id")) == match.group(1))
-                action["args"]["display_target"] = str(
-                    row.get("title") or row.get("food_name") or row.get("id")
-                )
+                else:
+                    row = next(row for row in rows if str(row.get("id")) == match.group(1))
+                    action["args"]["display_target"] = str(
+                        row.get("title") or row.get("food_name") or row.get("id")
+                    )
             if action["tool"] == "preference.delete":
                 prefs = (
                     ((snapshot.get("context.who") or {}).get("preferences") or {})
