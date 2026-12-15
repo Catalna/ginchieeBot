@@ -34,19 +34,19 @@
 
 ### Task 1: `date_parser.py`
 
-- [ ] **Step 1: Create module skeleton**
+- [x] **Step 1: Create module skeleton**
 
 Create `services/agent/date_parser.py` with `DateParse` dataclass, `DAY_NAMES_ID`, `MONTHS_ID`, and signatures: `resolve_date_expression(text, today, now)`, `resolve_activity_datetime(text, time_value, today, now)`, `format_id_date(d)`, `time_has_passed(time_value, now)`.
 
-- [ ] **Step 2: Implement parsing & rollover**
+- [x] **Step 2: Implement parsing & rollover**
 
 Implement: explicit `DD MMM YYYY`/`DD-MM`/`DD/MM`; `hari ini|sekarang`; `besok`; `lusa`; `minggu depan` → `ambiguous`; weekday via `(weekday - today.weekday()) % 7`, `delta==0` + past time → `+7`; no date → today, past time → tomorrow with `source="assumption"`.
 
-- [ ] **Step 3: Test**
+- [x] **Step 3: Test**
 
 `tests/test_agent_date_parser.py`: besok, lusa, weekday future, weekday same-day past → +7, bare past time → tomorrow assumption, explicit date, `minggu depan` ambiguous.
 
-- [ ] **Step 4: Run & commit**
+- [x] **Step 4: Run & commit**
 
 `pytest tests/test_agent_date_parser.py -v`; `git add services/agent/date_parser.py tests/test_agent_date_parser.py && git commit -m "feat(agent): deterministic Indonesian date parser with rollover"`.
 
@@ -54,99 +54,99 @@ Implement: explicit `DD MMM YYYY`/`DD-MM`/`DD/MM`; `hari ini|sekarang`; `besok`;
 
 ### Task 2: `resolver.py`
 
-- [ ] **Step 1: Create module** with `async resolve_activity_targets(user_id, actions, deps, snapshot) -> tuple[list, dict|None]`.
+- [x] **Step 1: Create module** with `async resolve_activity_targets(user_id, actions, deps, snapshot) -> tuple[list, dict|None]`.
 
-- [ ] **Step 2: Implement** vague-reference step (keyword "yang tadi|itu|jadwalnya"), numeric ID verification, name lookup via `find_activity_by_reference` over `deps["activities_all"](user_id)`, 1/0/many match handling, `display_target`/`resolved_by`.
+- [x] **Step 2: Implement** vague-reference step (keyword "yang tadi|itu|jadwalnya"), numeric ID verification, name lookup via `find_activity_by_reference` over `deps["activities_all"](user_id)`, 1/0/many match handling, `display_target`/`resolved_by`.
 
-- [ ] **Step 3: Test** `tests/test_agent_resolver.py`: name 1 match, 2 matches → clarification, 0 → offer create, numeric ID still works, vague "yang tadi" resolves from conversation.
+- [x] **Step 3: Test** `tests/test_agent_resolver.py`: name 1 match, 2 matches → clarification, 0 → offer create, numeric ID still works, vague "yang tadi" resolves from conversation.
 
-- [ ] **Step 4: Run & commit.**
+- [x] **Step 4: Run & commit.**
 
 ---
 
 ### Task 3: `agenda_report.py` + `generate_agenda_framing`
 
-- [ ] **Step 1: Create module** with `is_agenda_list_question`, `collect_agenda_items`, `render_agenda_lines`, `build_agenda_bubble`.
+- [x] **Step 1: Create module** with `is_agenda_list_question`, `collect_agenda_items`, `render_agenda_lines`, `build_agenda_bubble`.
 
-- [ ] **Step 2: Implement** detection (question markers vs edit verbs), day filtering, grouping/rendering with Indonesian day/month names, `✅` for done, cap 20 items, empty state, bubble composition with deterministic fallback.
+- [x] **Step 2: Implement** detection (question markers vs edit verbs), day filtering, grouping/rendering with Indonesian day/month names, `✅` for done, cap 20 items, empty state, bubble composition with deterministic fallback.
 
-- [ ] **Step 3: Add `AIService.generate_agenda_framing(question, preview, count)`** using `generate_json(prompt, retry=False)`, `build_persona_guard_prompt()`, returns `{"opening","closing"}` or `None`.
+- [x] **Step 3: Add `AIService.generate_agenda_framing(question, preview, count)`** using `generate_json(prompt, retry=False)`, `build_persona_guard_prompt()`, returns `{"opening","closing"}` or `None`.
 
-- [ ] **Step 4: Test** `tests/test_agent_agenda_bubble.py`: question vs "ubah jadwal", grouped lines, done marker, empty, bubble parts, Gemini failure fallback.
+- [x] **Step 4: Test** `tests/test_agent_agenda_bubble.py`: question vs "ubah jadwal", grouped lines, done marker, empty, bubble parts, Gemini failure fallback.
 
-- [ ] **Step 5: Run & commit.**
+- [x] **Step 5: Run & commit.**
 
 ---
 
 ### Task 4: Meaning-first classification in `decision.py`
 
-- [ ] **Step 1: Add constants** `EXPLICIT_REQUEST_RE`, seed `CONVERSATIONAL_MARKERS`, `NARRATIVE_RE`, `TIME_NEAR_WINDOW`.
+- [x] **Step 1: Add constants** `EXPLICIT_REQUEST_RE`, seed `CONVERSATIONAL_MARKERS`, `NARRATIVE_RE`, `TIME_NEAR_WINDOW`.
 
-- [ ] **Step 2: Add step 0** in `normalize_decision`: read `intent_kind`/`understanding`/`reason` from payload; drop `activity.create` for chit_chat/question/correction; assign `has_request`; reject title echoing assistant messages in `context.conversation` (similarity >0.82); reject narrative structure; keep existing title/target safety nets; narrow keyword fallback.
+- [x] **Step 2: Add step 0** in `normalize_decision`: read `intent_kind`/`understanding`/`reason` from payload; drop `activity.create` for chit_chat/question/correction; assign `has_request`; reject title echoing assistant messages in `context.conversation` (similarity >0.82); reject narrative structure; keep existing title/target safety nets; narrow keyword fallback.
 
-- [ ] **Step 3: Test** `tests/test_agent_schedule_classification.py`: "Serius belum ada agenda?" no create; "eh ampun…" no create; "aku pengen jogging" offer; "buatin jadwal X jam 6" create; echoed assistant line rejected; times not swapped.
+- [x] **Step 3: Test** `tests/test_agent_schedule_classification.py`: "Serius belum ada agenda?" no create; "eh ampun…" no create; "aku pengen jogging" offer; "buatin jadwal X jam 6" create; echoed assistant line rejected; times not swapped.
 
-- [ ] **Step 4: Run & commit.**
+- [x] **Step 4: Run & commit.**
 
 ---
 
 ### Task 5: Tool schemas & validators
 
-- [ ] **Step 1:** In `tools.py`, set `food.log`: `requires_confirmation=False`, `executes_immediate=True`, item schema gains `calories/protein_g/carbs_g/fat_g`. Add `date_hint` to `activity.update/delete/ask_done`.
+- [x] **Step 1:** In `tools.py`, set `food.log`: `requires_confirmation=False`, `executes_immediate=True`, item schema gains `calories/protein_g/carbs_g/fat_g`. Add `date_hint` to `activity.update/delete/ask_done`.
 
-- [ ] **Step 2:** In `validators.py`, validate `date_hint`, optional macros ≥0, generic gram fallback via `UNIT_TO_GRAM`.
+- [x] **Step 2:** In `validators.py`, validate `date_hint`, optional macros ≥0, generic gram fallback via `UNIT_TO_GRAM`.
 
-- [ ] **Step 3: Test** `tests/test_agent_tools.py` additions: schema flags, `date_hint` invalid rejected, macro negative rejected.
+- [x] **Step 3: Test** `tests/test_agent_tools.py` additions: schema flags, `date_hint` invalid rejected, macro negative rejected.
 
-- [ ] **Step 4: Run & commit.**
+- [x] **Step 4: Run & commit.**
 
 ---
 
 ### Task 6: Nutrition estimation & cross-check
 
-- [ ] **Step 1:** `nutrition/parser.py`: extend prompt generically (no fixed food names), add `estimate_confidence` field to `ParsedFoodItem` with default `"medium"`.
+- [x] **Step 1:** `nutrition/parser.py`: extend prompt generically (no fixed food names), add `estimate_confidence` field to `ParsedFoodItem` with default `"medium"`.
 
-- [ ] **Step 2:** `nutrition/food_database.py`: add fallback entries for pizza/bakpia/nasi goreng shainghai + aliases, marked "estimasi".
+- [x] **Step 2:** `nutrition/food_database.py`: add fallback entries for pizza/bakpia/nasi goreng shainghai + aliases, marked "estimasi".
 
-- [ ] **Step 3:** `services/nutrition_service.py`: add `get_food_logs_by_ids()` and `log_food_with_estimates()` (estimate ALL items when Gemini available, infer meal, write, verify IDs).
+- [x] **Step 3:** `services/nutrition_service.py`: add `get_food_logs_by_ids()` and `log_food_with_estimates()` (estimate ALL items when Gemini available, infer meal, write, verify IDs).
 
-- [ ] **Step 4: Test** `tests/test_agent_food_direct.py` part A: estimator called for arbitrary names, fallback works, cross-check failure raises.
+- [x] **Step 4: Test** `tests/test_agent_food_direct.py` part A: estimator called for arbitrary names, fallback works, cross-check failure raises.
 
-- [ ] **Step 5: Run & commit.**
+- [x] **Step 5: Run & commit.**
 
 ---
 
 ### Task 7: Immediate execution & orchestration
 
-- [ ] **Step 1:** `confirmation.py`: `execute_action(user_id, tool, args, ai_service=None)`; food.log uses `log_food_with_estimates` and returns dict with detail/ids; activity create/update cross-check via `get_activity_by_id`; `execute/execute_latest` forward `ai_service`.
+- [x] **Step 1:** `confirmation.py`: `execute_action(user_id, tool, args, ai_service=None)`; food.log uses `log_food_with_estimates` and returns dict with detail/ids; activity create/update cross-check via `get_activity_by_id`; `execute/execute_latest` forward `ai_service`.
 
-- [ ] **Step 2:** `service.py`: add deps `activities_all`, `food_by_ids`; call resolver, date parser, immediate actions, agenda bubble; compose food reply; keep confirmation for remaining actions.
+- [x] **Step 2:** `service.py`: add deps `activities_all`, `food_by_ids`; call resolver, date parser, immediate actions, agenda bubble; compose food reply; keep confirmation for remaining actions.
 
-- [ ] **Step 3: Test** `tests/test_agent_food_direct.py` part B + `tests/test_agent_wiring_extension.py`: no ledger entry for food.log, detail in reply, keyboard ids, failed execution reported, prompt has new rules.
+- [x] **Step 3: Test** `tests/test_agent_food_direct.py` part B + `tests/test_agent_wiring_extension.py`: no ledger entry for food.log, detail in reply, keyboard ids, failed execution reported, prompt has new rules.
 
-- [ ] **Step 4: Run & commit.**
+- [x] **Step 4: Run & commit.**
 
 ---
 
 ### Task 8: Telegram keyboard & callbacks
 
-- [ ] **Step 1:** `message_handler.py`: render `food_action_keyboard`; add `handle_food_delete` and `handle_food_correct`; handle pending correction text in `handle_message`.
+- [x] **Step 1:** `message_handler.py`: render `food_action_keyboard`; add `handle_food_delete` and `handle_food_correct`; handle pending correction text in `handle_message`.
 
-- [ ] **Step 2:** `main.py`: register `^fooddel:` and `^foodcorrect:` callbacks.
+- [x] **Step 2:** `main.py`: register `^fooddel:` and `^foodcorrect:` callbacks.
 
-- [ ] **Step 3: Test** `tests/test_agent_food_direct.py` part C: keyboard rendered; delete callback removes log; correction replaces log.
+- [x] **Step 3: Test** `tests/test_agent_food_direct.py` part C: keyboard rendered; delete callback removes log; correction replaces log.
 
-- [ ] **Step 4: Run & commit.**
+- [x] **Step 4: Run & commit.**
 
 ---
 
 ### Task 9: Generalization tests & full verification
 
-- [ ] **Step 1:** `tests/test_agent_generalization.py`: names outside spec examples for classification, calorie estimation, resolver; assistant echo rejected; no hardcoded branches.
+- [x] **Step 1:** `tests/test_agent_generalization.py`: names outside spec examples for classification, calorie estimation, resolver; assistant echo rejected; no hardcoded branches.
 
-- [ ] **Step 2:** Run `pytest -q` (full suite) and `python -m compileall -q bot config database nutrition services main.py app.py`.
+- [x] **Step 2:** Run `pytest -q` (full suite) and `python -m compileall -q bot config database nutrition services main.py app.py`.
 
-- [ ] **Step 3:** Fix any regressions; re-run until green. Commit.
+- [x] **Step 3:** Fix any regressions; re-run until green. Commit.
 
 ---
 
@@ -155,3 +155,17 @@ Implement: explicit `DD MMM YYYY`/`DD-MM`/`DD/MM`; `hari ini|sekarang`; `besok`;
 - Spec §1–§13 mapped to Tasks 1–9: yes (T1→4, T2→4/7, T3→1/7, T4→4/7, T5→6/7/8, T6→3/7, T7→9, T8→2/3/4/9).
 - No placeholders: each task names files, functions, and tests.
 - Type consistency: `DateParse.status/value/label/source`, `resolve_activity_targets(...) -> tuple[list, dict|None]`, `build_agenda_bubble(...) -> tuple[str, bool]`, food result `{detail, items, ids}` used consistently in Tasks 1,2,3,6,7,8.
+---
+
+## Execution Record
+
+Status: **completed** on 2026-12-15.
+
+- All 9 tasks implemented and committed (`5fa6073` … `6de81f5`).
+- Final verification: `python -m unittest discover -s tests` → **279 tests, OK**
+  (baseline was 227), `python -m compileall -q bot config database nutrition services main.py app.py` → exit 0.
+- End-to-end simulation of the six reported scenarios (question vs agenda,
+  conversational sentence, multi-schedule creation, edit by name, calorie
+  logging with undo/correct, 3-part agenda bubble) passes with mocked LLM/DB.
+- Extra bugs found and fixed during the simulation: name targets were dropped
+  before the resolver ran, and editing only the time moved the stored date.
