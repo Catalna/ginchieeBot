@@ -68,10 +68,13 @@ def _message_core(message: str) -> str:
     """Remove ref, edit verbs, and date/time hints, leaving the title words."""
     text = str(message or "")
     text = _REF_RE.sub(" ", text)
+    text = _ORDINAL_RE.sub(" ", text)
+    text = re.sub(r"\bagenda\b", " ", text, flags=re.I)
     text = _EDIT_WORDS_RE.sub(" ", text)
     text = _TIME_HINT_RE.sub(" ", text)
     text = _DATE_HINT_RE.sub(" ", text)
     text = re.sub(r"\d{1,2}[.:]\d{2}", " ", text)
+    text = re.sub(r"\b\d{1,2}\b", " ", text)
     return re.sub(r"\s+", " ", text).strip(" ,-—")
 
 
@@ -158,7 +161,7 @@ def _parse_time(message: str) -> str | None:
     if fallback:
         hour = int(fallback.group(1))
         minute = int(fallback.group(2) or 0)
-        if 11 <= hour <= 23 and 0 <= minute <= 59:
+        if 10 <= hour <= 23 and 0 <= minute <= 59:
             return f"{hour:02d}:{minute:02d}"
     return None
 

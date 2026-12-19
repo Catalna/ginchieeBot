@@ -17,6 +17,12 @@ from services.agent.tools import TOOL_REGISTRY
 
 logger = logging.getLogger(__name__)
 
+#: A new agenda request must not be swallowed as an edit of the active draft.
+_NEW_AGENDA_RE = re.compile(
+    r"\b(tambah|tambahin|tambahkan|bikin|buatin|buatkan|agenda baru|jadwal baru)\b",
+    re.I,
+)
+
 
 def _default_deps() -> dict[str, Any]:
     """Real dependency callables; tests may inject their own."""
@@ -51,7 +57,7 @@ def _default_deps() -> dict[str, Any]:
         "activities_for_day": get_activities_for_date,
         "food": lambda uid: get_recent_food_logs(uid, limit=5),
         "nutrition": get_daily_consumed,
-        "conversations": lambda uid: get_recent_conversations(uid, limit=3),
+        "conversations": lambda uid: get_recent_conversations(uid, limit=6),
         "today": user_today,
         "now": now_local,
     }
@@ -167,19 +173,51 @@ class AgentService:
             snapshot=snapshot,
         )
 
+        # 1a. An active tokenized draft owns the turn until it is confirmed.
+        # A genuinely new agenda request starts a fresh draft instead.
+        active_draft = None
+        if conversation_state:
+            candidate = conversation_state.get("draft")
+            if isinstance(candidate, dict) and candidate.get("kind") == "agenda":
+                active_draft = candidate
+        draft_handled = False
+        if active_draft and not _NEW_AGENDA_RE.search(message):
+            from services.agent.agenda_draft import apply_edit, render_draft, to_actions
+
+            edited, question, _ = apply_edit(active_draft, message, snapshot)
+            decision["draft"] = edited
+            if question:
+                decision.update(
+                    kind="clarification", clarification=question,
+                    actions=[], needs_confirmation=False,
+                )
+            else:
+                tz_name = str(
+                    ((snapshot.get("context.who") or {}).get("user") or {}).get("timezone")
+                    or "Asia/Jakarta"
+                )
+                decision.update(
+                    kind="proposal", actions=to_actions(edited),
+                    response=render_draft(edited, tz_name),
+                    clarification={}, needs_confirmation=True,
+                )
+            draft_handled = True
+
         # 1. Resolve name-based edit/delete targets against ALL owned activities.
         from services.agent.resolver import resolve_activity_targets
 
-        actions, resolver_clarification = await resolve_activity_targets(
-            user_id, decision["actions"], deps, snapshot)
-        decision["actions"] = actions
+        actions, resolver_clarification = ([], None)
+        if not draft_handled:
+            actions, resolver_clarification = await resolve_activity_targets(
+                user_id, decision["actions"], deps, snapshot)
+            decision["actions"] = actions
         if resolver_clarification:
             decision.update(
                 kind="clarification", clarification=resolver_clarification,
                 actions=[], needs_confirmation=False)
 
         # 2. Deterministic date resolution + past-time rollover.
-        if not resolver_clarification:
+        if not resolver_clarification and not draft_handled:
             from services.agent.date_parser import resolve_activity_datetime
 
             try:
@@ -241,6 +279,25 @@ class AgentService:
                         },
                         actions=[], needs_confirmation=False,
                     )
+
+        # 2a. Fresh schedule requests become an editable tokenized draft.
+        if (
+            not draft_handled
+            and decision["kind"] != "clarification"
+            and not decision.get("draft")
+        ):
+            creates = [
+                action for action in decision["actions"]
+                if action["tool"] == "activity.create"
+            ]
+            if creates:
+                from services.agent.agenda_draft import build_draft
+
+                built = build_draft(creates, message, snapshot)
+                if built:
+                    decision["draft"] = built
+                    decision["kind"] = "proposal"
+                    decision["needs_confirmation"] = True
 
         # 3. Immediate actions (food.log): write, verify, then report with detail.
         if decision["kind"] != "clarification":

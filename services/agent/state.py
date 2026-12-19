@@ -59,6 +59,12 @@ def ensure_agent_state(user_data: dict[str, Any]) -> dict[str, Any]:
         and time.time() - float(draft.get("updated_at") or 0) > 86400
     ):
         state["draft"] = None
+    if (
+        isinstance(draft, dict)
+        and draft.get("kind") == "agenda"
+        and time.time() - float(draft.get("updated_at") or 0) > 600
+    ):
+        state["draft"] = None
 
     state["updated_at"] = time.time()
     return state
