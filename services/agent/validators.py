@@ -117,6 +117,28 @@ def validate_tool_call(name: str, args: dict) -> tuple[bool, str, dict]:
             cleaned["time"] = ""
             return False, "invalid_time" if parsed.status == "invalid" else f"{parsed.status}_time", cleaned
         cleaned["time"] = parsed.value
+
+    if name == "activity.create":
+        if cleaned.get("ref") is not None:
+            ref = str(cleaned["ref"]).strip()
+            if not re.fullmatch(r"A[1-9][0-9]*", ref, re.I):
+                return False, "invalid_ref", cleaned
+            cleaned["ref"] = ref.upper()
+        if cleaned.get("field_sources") is not None:
+            sources = cleaned["field_sources"]
+            if not isinstance(sources, dict) or any(
+                key not in {"title", "date", "time"} for key in sources
+            ) or any(
+                str(value).strip().lower() not in {"user", "suggested"}
+                for value in sources.values()
+            ):
+                return False, "invalid_field_sources", cleaned
+            cleaned["field_sources"] = {
+                key: str(value).strip().lower() for key, value in sources.items()
+            }
+        if cleaned.get("assumption_note") is not None:
+            cleaned["assumption_note"] = str(cleaned["assumption_note"]).strip()[:120]
+
     if cleaned.get("date_hint"):
         # Natural-language hints ("besok", "senin") stay unresolved here: only
         # the resolver knows the user's date and timezone. Resolving them with

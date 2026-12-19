@@ -76,6 +76,37 @@ class ToolRegistryTests(unittest.TestCase):
         self.assertEqual(error, "")
         self.assertEqual(cleaned["items"][0]["food"], "nasi")
 
+    def test_activity_create_accepts_tokenized_draft_fields(self):
+        ok, error, cleaned = validate_tool_call("activity.create", {
+            "title": "Ujian", "date": "2026-12-21", "time": "09:00",
+            "ref": "A1",
+            "field_sources": {
+                "title": "user", "date": "user", "time": "suggested",
+            },
+            "assumption_note": "jam pagi",
+        })
+        self.assertTrue(ok, error)
+        self.assertEqual(cleaned["ref"], "A1")
+        self.assertEqual(cleaned["field_sources"]["time"], "suggested")
+
+    def test_activity_create_rejects_bad_field_source(self):
+        ok, error, _ = validate_tool_call("activity.create", {
+            "title": "Ujian", "date": "2026-12-21", "time": "09:00",
+            "field_sources": {
+                "title": "auto", "date": "user", "time": "user",
+            },
+        })
+        self.assertFalse(ok)
+        self.assertEqual(error, "invalid_field_sources")
+
+    def test_activity_create_rejects_bad_ref(self):
+        ok, error, _ = validate_tool_call("activity.create", {
+            "title": "Ujian", "date": "2026-12-21", "time": "09:00",
+            "ref": "todo",
+        })
+        self.assertFalse(ok)
+        self.assertEqual(error, "invalid_ref")
+
     def test_function_declarations_cover_registry(self):
         declarations = build_function_declarations()
         names = {d.name for d in declarations}

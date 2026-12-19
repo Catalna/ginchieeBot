@@ -118,7 +118,12 @@ TOOL_REGISTRY: dict[str, dict] = {
     "activity.create": {
         "description": "Buat jadwal/kegiatan baru.",
         "args": _schema({
-            "title": _str(), "date": _str(), "time": _str(), "notes": _str()
+            "title": _str(), "date": _str(), "time": _str(), "notes": _str(),
+            "ref": _str(),
+            "field_sources": _obj({
+                "title": _str(), "date": _str(), "time": _str(),
+            }),
+            "assumption_note": _str(),
         }, ["title", "date", "time"]),
         "required": ["title", "date", "time"],
         "requires_confirmation": True,
