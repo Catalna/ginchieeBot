@@ -84,6 +84,17 @@ class DraftTests(unittest.TestCase):
         self.assertIsNotNone(question)
         self.assertEqual(updated, draft)
 
+    def test_relative_date_and_spoken_time_count_as_user(self):
+        draft = build_draft([
+            {"tool": "activity.create", "args": {
+                "title": "Jogging", "date": "2026-12-21", "time": "06:00",
+            }},
+        ], "besok jogging jam 6 pagi", SNAPSHOT)
+        sources = draft["items"][0]["field_sources"]
+        self.assertEqual(sources["title"], "user")
+        self.assertEqual(sources["date"], "user")
+        self.assertEqual(sources["time"], "user")
+
     def test_render_and_actions(self):
         draft = build_draft([
             {"tool": "activity.create", "args": {

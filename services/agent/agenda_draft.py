@@ -64,6 +64,22 @@ def _user_said(value: object, message: str) -> bool:
     return bool(needle and needle in text)
 
 
+def _field_is_user(field: str, value: object, message: str, snapshot: dict) -> bool:
+    """A value is User-sourced if the message literally or semantically said it."""
+    if _user_said(value, message):
+        return True
+    if field == "date":
+        today = _today_from(snapshot)
+        if today is not None:
+            parsed = resolve_date_expression(
+                message, today, datetime.combine(today, dt_time(12, 0)))
+            if parsed.status == "ok" and parsed.value == str(value)[:10]:
+                return True
+    if field == "time" and _parse_time(message) == str(value)[:5]:
+        return True
+    return False
+
+
 def _message_core(message: str) -> str:
     """Remove ref, edit verbs, and date/time hints, leaving the title words."""
     text = str(message or "")
@@ -97,7 +113,8 @@ def build_draft(actions: list, message: str, snapshot: dict) -> dict:
             declared = str(given.get(key) or "").strip().lower()
             sources[key] = (
                 declared if declared in _SOURCES
-                else "user" if _user_said(value, message) else "suggested"
+                else "user" if _field_is_user(key, value, message, snapshot)
+                else "suggested"
             )
         index = len(items) + 1
         ref = str(args.get("ref") or "").strip()
