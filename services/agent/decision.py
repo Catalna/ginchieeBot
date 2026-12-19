@@ -342,6 +342,9 @@ def normalize_decision(
         "needs_confirmation": needs_confirmation,
         "confidence": confidence,
         "claims_saved": bool(payload.get("claims_saved", False)),
+        "draft": (
+            payload.get("draft") if isinstance(payload.get("draft"), dict) else None
+        ),
         "immediate_results": [],
         "food_action_keyboard": None,
     }

@@ -54,6 +54,31 @@ class DecisionTests(unittest.TestCase):
         self.assertEqual(d["kind"], "answer")
 
 
+    def test_llm_clarification_and_draft_are_preserved(self):
+        d = normalize_decision({
+            "response": "Mau aku isi jamnya berapa?",
+            "clarification": {"question": "Mau aku isi jamnya berapa?"},
+            "draft": {"kind": "agenda", "items": []},
+            "actions": [],
+        }, message="buatin agenda besok")
+        self.assertEqual(
+            d["clarification"]["question"], "Mau aku isi jamnya berapa?")
+        self.assertEqual(d["draft"]["kind"], "agenda")
+
+    def test_activity_create_token_fields_survive_normalization(self):
+        d = normalize_decision({"actions": [{
+            "tool": "activity.create",
+            "args": {
+                "title": "Ujian", "date": "2026-12-21", "time": "09:00",
+                "ref": "A1",
+                "field_sources": {"title": "user", "date": "user", "time": "suggested"},
+            },
+        }]})
+        self.assertEqual(d["actions"][0]["args"]["ref"], "A1")
+        self.assertEqual(
+            d["actions"][0]["args"]["field_sources"]["time"], "suggested")
+
+
 class AgentDecideTests(unittest.IsolatedAsyncioTestCase):
     async def test_function_call_response_is_normalized(self):
         from services.ai_service import AIService
@@ -73,6 +98,34 @@ class AgentDecideTests(unittest.IsolatedAsyncioTestCase):
         })()
         result = await svc.agent_decide("lari besok", {}, registry=None)
         self.assertEqual(result["actions"][0]["tool"], "activity.create")
+
+    async def test_function_call_and_json_text_are_merged(self):
+        from services.ai_service import AIService
+
+        svc = object.__new__(AIService)
+        part = type("Part", (), {
+            "function_call": type("Fn", (), {
+                "name": "activity.create",
+                "args": {
+                    "title": "Ujian", "date": "2026-12-21", "time": "09:00",
+                    "field_sources": {
+                        "title": "user", "date": "user", "time": "suggested",
+                    },
+                },
+            })(),
+            "text": None,
+        })()
+        content = type("Content", (), {"parts": [part]})()
+        candidate = type("Candidate", (), {"content": content})()
+        svc._agent_model = type("Model", (), {
+            "generate_content": lambda self, prompt: type("Resp", (), {
+                "text": '{"clarification":{"question":"Jamnya mau diubah?"}}',
+                "candidates": [candidate],
+            })(),
+        })()
+        result = await svc.agent_decide("buatin ujian", {}, registry=None)
+        self.assertEqual(result["actions"][0]["tool"], "activity.create")
+        self.assertIn("diubah", result["clarification"]["question"])
 
 
 if __name__ == "__main__":

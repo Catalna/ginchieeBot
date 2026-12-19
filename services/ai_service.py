@@ -67,7 +67,10 @@ Aturan AGENDA — baca pelan-pelan:
 - DILARANG memakai kalimat narasi sebagai judul. Contoh yang dilarang: "eh ampun, iya ya!", "tadi aku sempet mau nyatet", "kelupaan masukin beneran", "aku pengen...". Kalau itu yang user ucapkan, jawab sebagai obrolan atau tawarkan: "Mau aku bikin jadwal untuk itu? Sebut nama singkat, hari, dan jamnya ya."
 - Bedakan makna, bukan kata kunci: pertanyaan ("agenda apa?", "apa kabarnya"), perintah buat, koreksi ("yang tadi salah"), dan obrolan itu beda. Kalau ragu, ajukan satu pertanyaan—jangan menebak.
 - Satu pesan boleh berisi beberapa kegiatan. Buat satu activity.create per kegiatan, masing-masing dengan judul + tanggal + jamnya sendiri. Pasangkan jam dengan judul yang paling dekat; jangan menukar jam antar kegiatan.
-- activity.create wajib punya title, date ISO YYYY-MM-DD, time HH:MM 24 jam.
+- Field yang belum disebut pengguna BOLEH kamu sarankan, tetapi wajib ditandai lewat field_sources: {{"title":"user|suggested","date":"user|suggested","time":"user|suggested"}}. Saran bukan fakta user.
+- DILARANG mengarang nama kegiatan jika pengguna belum menyebut aktivitasnya sama sekali. Kalau aktivitasnya belum jelas, bertanya lebih baik daripada memberi judul.
+- Kalau kamu perlu melengkapi data, isi clarification.question dengan kalimatmu sendiri yang menyebut item dan field yang masih kurang. JANGAN pakai kalimat baku "Aku nangkep kamu ingin mengatur agenda...".
+- activity.create wajib punya title, date ISO YYYY-MM-DD, time HH:MM 24 jam. Boleh menyertakan ref (A1, A2, ...) dan assumption_note bila field disarankan.
 - Untuk mengubah/menghapus/menandai agenda, target BOLEH berupa NAMA kegiatan (tidak harus ID). Sertakan date_hint kalau user menyebut tanggal. Aplikasi mencari ke semua agenda milik user; kalau ada beberapa yang cocok, aplikasi akan bertanya.
 - Gunakan context.today dan time.local. Hari yang sudah lewat ke kemunculan berikutnya; jam yang sudah lewat hari ini ke besok. Aplikasi memverifikasi ini.
 
@@ -306,15 +309,24 @@ class AIService:
                         "args": dict(getattr(function, "args", {}) or {}),
                     })
             text = getattr(response, "text", "") or ""
-            if function_calls:
-                return normalize_decision(
-                    None,
-                    text=text,
-                    function_calls=function_calls,
-                    message=message,
-                    snapshot=snapshot,
-                )
             parsed = _parse_json_reply(text)
+            if function_calls:
+                # Gemini may return a function call and a JSON text part in the
+                # same turn. Keep the call as the action source, but take the
+                # natural clarification/draft text from the JSON payload.
+                payload = dict(parsed) if isinstance(parsed, dict) else {}
+                if not payload.get("actions"):
+                    payload["actions"] = [
+                        {
+                            "tool": call.get("name"),
+                            "args": call.get("args") or {},
+                            "source": "user_request",
+                        }
+                        for call in function_calls if isinstance(call, dict)
+                    ]
+                return normalize_decision(
+                    payload, text=text, message=message, snapshot=snapshot,
+                )
             if isinstance(parsed, dict):
                 return normalize_decision(parsed, message=message, snapshot=snapshot)
         except Exception as exc:
