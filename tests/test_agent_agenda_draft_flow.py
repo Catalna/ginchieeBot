@@ -111,5 +111,54 @@ class DraftStateTests(unittest.TestCase):
         self.assertEqual(result["draft"]["items"][0]["ref"], "A1")
 
 
+class DraftHandlerTests(unittest.IsolatedAsyncioTestCase):
+    def _update(self):
+        return SimpleNamespace(
+            message=SimpleNamespace(reply_text=AsyncMock()),
+            effective_user=SimpleNamespace(id=1),
+            effective_chat=SimpleNamespace(id=1),
+            callback_query=None,
+        )
+
+    async def test_draft_survives_proposal(self):
+        import bot.handlers.message_handler as mh
+
+        result = {
+            "kind": "proposal", "response": "draft", "preview": "draft preview",
+            "token": "t", "revision": 1, "draft": _draft(), "actions": [],
+        }
+        update = self._update()
+        context = SimpleNamespace(user_data={}, bot_data={})
+        with patch("services.agent.service.AgentService.turn",
+                   new_callable=AsyncMock, return_value=result), \
+             patch.object(mh, "_remember", new_callable=AsyncMock):
+            handled = await mh._try_agent_turn(
+                update, context, 1, "besok ujian", AsyncMock())
+        self.assertTrue(handled)
+        self.assertEqual(
+            context.user_data[STATE_KEY]["draft"]["kind"], "agenda")
+
+    async def test_draft_is_cleared_after_confirm(self):
+        import bot.handlers.message_handler as mh
+
+        context = SimpleNamespace(user_data={}, bot_data={})
+        state = ensure_agent_state(context.user_data)
+        entry = state["ledger"].create(1, [{
+            "tool": "activity.create",
+            "args": {"title": "Ujian", "date": "2026-12-21", "time": "09:00"},
+        }])
+        state["draft"] = _draft()
+        query = SimpleNamespace(
+            data=f"agent:{entry['token']}:{entry['revision']}:yes",
+            answer=AsyncMock(), edit_message_text=AsyncMock(),
+        )
+        update = SimpleNamespace(callback_query=query, effective_user=SimpleNamespace(id=1))
+        with patch("services.agent.confirmation.execute_action",
+                   new_callable=AsyncMock, return_value="jadwal tersimpan"), \
+             patch.object(mh, "_remember", new_callable=AsyncMock):
+            await mh.handle_agent_confirm(update, context)
+        self.assertIsNone(context.user_data[STATE_KEY]["draft"])
+
+
 if __name__ == "__main__":
     unittest.main()

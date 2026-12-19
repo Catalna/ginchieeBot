@@ -326,14 +326,14 @@ async def _try_agent_turn(update, context, user_id: int, text: str, ai_service) 
                     else:
                         parts = []
                         if result["ok"]:
-                            parts.append("✅ berhasil: " + ", ".join(result["ok"]))
+                            parts.append("✅ berhasil: " + "; ".join(result["ok"]))
                         if result["failed"]:
                             parts.append("⚠️ gagal: " + ", ".join(result["failed"]))
                         reply = "\n".join(parts) or "oke, selesai~"
                         _record_confirmed_plan(state, result)
                 await update.message.reply_text(reply)
                 await _remember(user_id, text, reply)
-                state.update(phase="IDLE", proposal=None, clarification=None)
+                state.update(phase="IDLE", proposal=None, clarification=None, draft=None)
                 return True
         state_context = (
             {
@@ -390,10 +390,13 @@ async def _try_agent_turn(update, context, user_id: int, text: str, ai_service) 
         state["clarification"] = (
             result.get("clarification") if kind == "clarification" else None
         )
-        if kind == "clarification":
+        new_draft = result.get("draft")
+        if isinstance(new_draft, dict) and new_draft.get("kind") == "agenda":
+            state["draft"] = new_draft
+        elif kind == "clarification":
             if previous_phase != "CLARIFYING":
                 state["started_at"] = time.time()
-            state["draft"] = result.get("draft") or state.get("draft") or {
+            state["draft"] = new_draft or state.get("draft") or {
                 "original_request": text
             }
         else:
@@ -490,7 +493,7 @@ async def handle_agent_confirm(update, context) -> None:
     if decision != "yes":
         cancelled = ledger.consume(user_id, token, revision, "no")
         if cancelled:
-            state.update(phase="IDLE", proposal=None, clarification=None)
+            state.update(phase="IDLE", proposal=None, clarification=None, draft=None)
             await query.edit_message_text("oke, nggak aku lakukan ya")
         else:
             await query.edit_message_text("konfirmasinya sudah kadaluarsa. mau kita buat lagi?")
@@ -499,7 +502,7 @@ async def handle_agent_confirm(update, context) -> None:
     if not result["executed"]:
         await query.edit_message_text("konfirmasinya sudah kadaluarsa. mau kita buat lagi?")
         return
-    state.update(phase="IDLE", proposal=None, clarification=None)
+    state.update(phase="IDLE", proposal=None, clarification=None, draft=None)
     _record_confirmed_plan(state, result)
     lines = []
     if result["ok"]:
