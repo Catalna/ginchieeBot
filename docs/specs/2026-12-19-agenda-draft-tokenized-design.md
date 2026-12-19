@@ -1,7 +1,7 @@
 # Spesifikasi Desain: Draft Agenda Terstruktur & Tokenisasi
 
 Tanggal: 2026-12-20
-Status: menunggu tinjauan pengguna sebelum rencana implementasi.
+Status: diimplementasi pada 2026-12-20; lihat `docs/plans/2026-12-19-tokenized-agenda-draft.md` untuk execution record.
 
 ## 1. Konteks dan Masalah yang Diamati
 

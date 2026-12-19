@@ -1,6 +1,6 @@
 # Tokenized Agenda Draft Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use subagent-driven-development (recommended) or executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use subagent-driven-development (recommended) or executing-plans to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
 
 **Goal:** Make Ginchiee hold a tokenized, editable multi-agenda draft in memory, use LLM-written clarifications and labelled suggestions, and write every agenda to the database only after explicit confirmation.
 
@@ -30,7 +30,7 @@
 - Create: `services/agent/agenda_draft.py`
 - Create: `tests/test_agent_agenda_draft.py`
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 # tests/test_agent_agenda_draft.py
@@ -87,28 +87,28 @@ class DraftTests(unittest.TestCase):
         self.assertEqual(actions[0]["args"]["ref"], "A1")
 ```
 
-- [ ] **Step 2: Run the tests and confirm failure**
+- [x] **Step 2: Run the tests and confirm failure**
 
 Run: `.venv\Scripts\python.exe -m unittest tests.test_agent_agenda_draft -q`
 Expected: import error because `services.agent.agenda_draft` does not exist.
 
-- [ ] **Step 3: Implement the module skeleton**
+- [x] **Step 3: Implement the module skeleton**
 
 Create `services/agent/agenda_draft.py` with imports, `SNAPSHOT` helpers, and these signatures: `build_draft`, `apply_edit`, `render_draft`, `to_actions`, `resolve_ref`. Implement `_today_from(snapshot)` using `context.today` and a deterministic noon, never `date.today()`.
 
-- [ ] **Step 4: Implement `build_draft`**
+- [x] **Step 4: Implement `build_draft`**
 
 Iterate `activity.create` actions, read `title/date/time`, assign `A{n}` refs, derive `field_sources` from LLM args or literal text presence, and set `updated_at` from `time.time()`.
 
-- [ ] **Step 5: Implement `resolve_ref` and `apply_edit`**
+- [x] **Step 5: Implement `resolve_ref` and `apply_edit`**
 
 Match `A<n>`, ordinals (`pertama`, `kedua`), then title tokens. Parse time with `parse_indonesian_time` plus a `jam 12` fallback; parse date with `resolve_date_expression`. Update only detected fields, set their source to `user`, and return a focused question when the target or field is ambiguous.
 
-- [ ] **Step 6: Implement `render_draft` and `to_actions`**
+- [x] **Step 6: Implement `render_draft` and `to_actions`**
 
 Render one line per item with ref, title, date, time, and `(saran)` for suggested fields. Convert each item back to a validated `activity.create` action including `ref`, `field_sources`, and `assumption_note`.
 
-- [ ] **Step 7: Run tests and commit**
+- [x] **Step 7: Run tests and commit**
 
 Run: `.venv\Scripts\python.exe -m unittest tests.test_agent_agenda_draft -q`
 Expected: 4 tests OK.
@@ -123,7 +123,7 @@ Commit: `feat(agent): add tokenized agenda draft module`.
 - Modify: `services/agent/validators.py:74-80,138-170`
 - Modify: `tests/test_agent_tools.py`
 
-- [ ] **Step 1: Write the failing test**
+- [x] **Step 1: Write the failing test**
 
 ```python
 def test_activity_create_accepts_tokenized_draft_fields(self):
@@ -146,23 +146,23 @@ def test_activity_create_rejects_bad_field_source(self):
     self.assertEqual(error, "invalid_field_sources")
 ```
 
-- [ ] **Step 2: Run the tests and confirm failure**
+- [x] **Step 2: Run the tests and confirm failure**
 
 Run: `.venv\Scripts\python.exe -m unittest tests.test_agent_tools -q`
 Expected: FAIL because `ref` and `field_sources` are not normalized.
 
-- [ ] **Step 3: Extend the tool schema**
+- [x] **Step 3: Extend the tool schema**
 
 In `TOOL_REGISTRY["activity.create"]["args"]`, add optional `ref: _str()`, `field_sources: _obj({title: _str(), date: _str(), time: _str()})`, and `assumption_note: _str()`. Do not change the `required` list.
 
-- [ ] **Step 4: Validate the new fields**
+- [x] **Step 4: Validate the new fields**
 
 In `validators.validate_tool_call`, after time validation:
   - if `ref` exists, keep it only when `re.fullmatch(r"A[1-9][0-9]*", value, re.I)`; otherwise return `invalid_ref`;
   - if `field_sources` exists, require a dict with all three keys and values in `{"user", "suggested"}`; otherwise return `invalid_field_sources`;
   - truncate `assumption_note` to 120 characters.
 
-- [ ] **Step 5: Run tests and commit**
+- [x] **Step 5: Run tests and commit**
 
 Run: `.venv\Scripts\python.exe -m unittest tests.test_agent_tools -q`
 Expected: all tools tests OK.
@@ -177,7 +177,7 @@ Commit: `feat(agent): validate tokenized agenda draft fields`.
 - Modify: `services/agent/decision.py:139-149,336-348`
 - Modify: `tests/test_agent_decision.py`
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 def test_llm_clarification_and_draft_are_preserved(self):
@@ -203,24 +203,24 @@ def test_function_call_and_json_text_are_merged(self):
     self.assertIn("diubah", result["clarification"]["question"])
 ```
 
-- [ ] **Step 2: Run tests and confirm failure**
+- [x] **Step 2: Run tests and confirm failure**
 
 Run: `.venv\Scripts\python.exe -m unittest tests.test_agent_decision -q`
 Expected: FAIL because `draft` is dropped and JSON text is ignored when function calls exist.
 
-- [ ] **Step 3: Update the agent prompt**
+- [x] **Step 3: Update the agent prompt**
 
 In `_build_agent_prompt`, add rules: suggested fields must carry `field_sources`; never invent an activity name; if asking, write `clarification.question` naturally; never use the static phrase “Aku nangkep kamu ingin mengatur agenda”; several agendas produce several `activity.create` calls.
 
-- [ ] **Step 4: Merge function calls with JSON text**
+- [x] **Step 4: Merge function calls with JSON text**
 
 In `agent_decide`, parse `text` before the `function_calls` branch. When both exist, build a payload from the parsed JSON, set `payload["actions"]` to the function calls only when the JSON has no actions, then call `normalize_decision(payload, message=..., snapshot=...)`.
 
-- [ ] **Step 5: Preserve decision fields**
+- [x] **Step 5: Preserve decision fields**
 
 In `normalize_decision`, include `draft` in the returned dict when it is a dict. Keep `field_sources`, `ref`, and `assumption_note` inside validated action args. Keep the static clarification fallback only when the LLM supplied no question.
 
-- [ ] **Step 6: Run tests and commit**
+- [x] **Step 6: Run tests and commit**
 
 Run: `.venv\Scripts\python.exe -m unittest tests.test_agent_decision tests.test_agent_wiring -q`
 Expected: OK.
@@ -235,7 +235,7 @@ Commit: `feat(agent): carry LLM draft fields and natural clarifications`.
 - Modify: `services/agent/state.py:48-64`
 - Modify: `tests/test_agent_agenda_draft_flow.py`
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 async def test_active_draft_edit_does_not_write_db(self):
@@ -259,28 +259,28 @@ async def test_agenda_draft_expires_after_ten_minutes(self):
     self.assertIsNone(result["draft"])
 ```
 
-- [ ] **Step 2: Run tests and confirm failure**
+- [x] **Step 2: Run tests and confirm failure**
 
 Run: `.venv\Scripts\python.exe -m unittest tests.test_agent_agenda_draft_flow -q`
 Expected: FAIL because service ignores active drafts and state has no agenda TTL.
 
-- [ ] **Step 3: Add state TTL**
+- [x] **Step 3: Add state TTL**
 
 In `ensure_agent_state`, after the existing `plan` draft TTL block, clear drafts with `kind == "agenda"` when `time.time() - updated_at > 600`.
 
-- [ ] **Step 4: Route draft edits in the service**
+- [x] **Step 4: Route draft edits in the service**
 
 Before Step 1 resolver, if `conversation_state["draft"]` has `kind == "agenda"`, call `apply_edit`. If a question is returned, set kind `clarification`, clear actions, and store the edited draft. Otherwise set `decision["draft"]`, replace actions with `to_actions(edited)`, set `kind`/`needs_confirmation` to proposal, and set response to `render_draft`. Skip the resolver and date step when the draft path handled the message.
 
-- [ ] **Step 5: Build drafts from LLM actions**
+- [x] **Step 5: Build drafts from LLM actions**
 
 When no active draft exists and `decision["kind"] == "proposal"` with `activity.create` actions, call `build_draft` and store the result in `decision["draft"]`. When essential fields are missing, keep the LLM clarification or use a short fallback.
 
-- [ ] **Step 6: Expand conversation context**
+- [x] **Step 6: Expand conversation context**
 
 In `_default_deps`, change `get_recent_conversations(uid, limit=3)` to `limit=6`; keep the 4000-character snapshot cap.
 
-- [ ] **Step 7: Run tests and commit**
+- [x] **Step 7: Run tests and commit**
 
 Run: `.venv\Scripts\python.exe -m unittest tests.test_agent_agenda_draft_flow tests.test_agent_service -q`
 Expected: OK.
@@ -294,7 +294,7 @@ Commit: `feat(agent): route tokenized draft edits before writes`.
 - Modify: `bot/handlers/message_handler.py:300-337,345-412,498-510`
 - Modify: `tests/test_agent_agenda_draft_flow.py`
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 async def test_draft_survives_proposal_and_is_cleared_on_confirm(self):
@@ -312,24 +312,24 @@ async def test_draft_survives_proposal_and_is_cleared_on_confirm(self):
     self.assertEqual(context.user_data[mh.STATE_KEY]["draft"]["kind"], "agenda")
 ```
 
-- [ ] **Step 2: Run tests and confirm failure**
+- [x] **Step 2: Run tests and confirm failure**
 
 Run: `.venv\Scripts\python.exe -m unittest tests.test_agent_agenda_draft_flow -q`
 Expected: FAIL because proposal currently clears `state["draft"]`.
 
-- [ ] **Step 3: Preserve the draft on proposal**
+- [x] **Step 3: Preserve the draft on proposal**
 
 In `_try_agent_turn`, when result contains a dict draft with `kind == "agenda"`, store it in `state["draft"]` regardless of `kind == "proposal"`. Only clear it when the turn produced no draft and kind is not `clarification`.
 
-- [ ] **Step 4: Clear the draft after confirm/cancel**
+- [x] **Step 4: Clear the draft after confirm/cancel**
 
 In both the text-confirmation branch and `handle_agent_confirm`, after a successful consume/execute or cancellation, set `state["draft"] = None` alongside the existing phase reset.
 
-- [ ] **Step 5: Report per-item confirmation results**
+- [x] **Step 5: Report per-item confirmation results**
 
 Ledger results already contain one string per action. Keep the existing `✅ berhasil: ...` line; when more than one item exists, join them with `; ` so every agenda is visible. Do not claim all items were saved if `result["failed"]` is non-empty.
 
-- [ ] **Step 6: Run tests and commit**
+- [x] **Step 6: Run tests and commit**
 
 Run: `.venv\Scripts\python.exe -m unittest tests.test_agent_agenda_draft_flow tests.test_agent_state -q`
 Expected: OK.
@@ -343,29 +343,49 @@ Commit: `feat(telegram): preserve and clear tokenized agenda drafts`.
 - Modify: `docs/plans/2026-12-19-tokenized-agenda-draft.md`
 - Create: `D:\src\tmp\opencode\e2e_agenda_draft.py` (temporary simulation, not committed)
 
-- [ ] **Step 1: Run the E2E simulation**
+- [x] **Step 1: Run the E2E simulation**
 
 Simulate with mocked LLM/DB:
   - “Ginchiee bisa buatkan aku jadwal untuk besok?” → LLM question is shown verbatim;
   - “Aku besok mau jogging” + “Jam 6 pagi” + “Jogging Pagi” → one saved item after confirm;
   - “Besok aku mau Ujian dan Makan” + “A2 jam 12” → two items, only A2 time changes, both saved on one confirm.
 
-- [ ] **Step 2: Run the full suite**
+- [x] **Step 2: Run the full suite**
 
 Run: `.venv\Scripts\python.exe -m unittest discover -s tests -q`
 Expected: all tests OK.
 
-- [ ] **Step 3: Compile check**
+- [x] **Step 3: Compile check**
 
 Run: `.venv\Scripts\python.exe -m compileall -q bot config database nutrition services main.py app.py`
 Expected: exit 0.
 
-- [ ] **Step 4: Record execution**
+- [x] **Step 4: Record execution**
 
 Append an `Execution Record` section to the plan with final test count, commits, E2E outcome, and known limitation (draft is in-memory only).
 
-- [ ] **Step 5: Push**
+- [x] **Step 5: Push**
 
 Run `git push origin main` and `git push space main`. Confirm both refs match `git rev-parse HEAD`.
 
 ---
+
+## Execution Record
+
+Status: **completed** on 2026-12-20.
+
+- Implemented directly on `main` with the user's explicit consent; no worktree was used.
+- Commits:
+  - `67af44c` — tokenized agenda draft module and 7 unit tests.
+  - `8dd229e` — `ref`/`field_sources` schema validation and 14 tool tests.
+  - `cbd5b1c` — LLM prompt rules, JSON/function-call merge, draft fields in decision.
+  - `1c766a0` — service routing, state TTL, draft-aware flow tests.
+  - `3cbaa12` — Telegram draft lifecycle and per-item confirmation reporting.
+  - `20490fc` — relative dates and spoken times counted as user-sourced fields.
+- Full verification: `python -m unittest discover -s tests -q` → **326 tests, OK**; `python -m compileall -q bot config database nutrition services main.py app.py` → exit 0.
+- E2E simulation with mocked Gemini/DB:
+  - natural LLM clarification is shown verbatim instead of the static template;
+  - three-message jogging flow produces one draft item and exactly one DB write on confirm;
+  - two-agenda request produces `A1`/`A2`, “A2 jam 13:00” changes only A2, and confirmation writes two rows.
+- Known limitation: the draft lives in Telegram in-memory state and disappears if the Space restarts before confirmation. No database write happens before confirmation.
+- Deviation from plan: `build_draft` treats a relative date (“besok”) and a spoken time (“jam 6 pagi”) as user-sourced, not suggested; this was added after the E2E check exposed the wrong label.
