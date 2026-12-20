@@ -124,11 +124,10 @@ def build_draft(actions: list, message: str, snapshot: dict) -> dict:
         sources = {}
         for key, value in (("title", title), ("date", day), ("time", clock)):
             declared = str(given.get(key) or "").strip().lower()
-            sources[key] = (
-                declared if declared in _SOURCES
-                else "user" if _field_is_user(key, value, message, snapshot)
-                else "suggested"
-            )
+            if _field_is_user(key, value, message, snapshot):
+                sources[key] = "user"
+            else:
+                sources[key] = declared if declared in _SOURCES else "suggested"
         index = len(items) + 1
         ref = str(args.get("ref") or "").strip()
         if not re.fullmatch(r"A[1-9][0-9]*", ref, re.I):

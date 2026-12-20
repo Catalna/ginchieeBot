@@ -95,6 +95,17 @@ class DraftTests(unittest.TestCase):
         self.assertEqual(sources["date"], "user")
         self.assertEqual(sources["time"], "user")
 
+    def test_declared_suggested_cannot_override_user_date(self):
+        draft = build_draft([
+            {"tool": "activity.create", "args": {
+                "title": "Jogging", "date": "2026-12-21", "time": "06:00",
+                "field_sources": {
+                    "title": "user", "date": "suggested", "time": "suggested",
+                },
+            }},
+        ], "besok jogging", SNAPSHOT)
+        self.assertEqual(draft["items"][0]["field_sources"]["date"], "user")
+
     def test_render_and_actions(self):
         draft = build_draft([
             {"tool": "activity.create", "args": {

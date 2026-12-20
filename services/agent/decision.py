@@ -185,9 +185,24 @@ def normalize_decision(
                 or NARRATIVE_RE.search(prompt_text)
                 or any(marker in user_text for marker in CONVERSATIONAL_MARKERS)
             )
+            title_in_message = bool(prompt_text and folded in user_text)
+            dated_or_timed = bool(re.search(
+                r"\b(besok|hari ini|lusa|tanggal|jam|pukul|senin|selasa|rabu|"
+                r"kamis|jumat|sabtu|minggu)\b|\d{4}-\d{2}-\d{2}",
+                prompt_text, re.I,
+            ))
             if prompt_text and (
                 intent_kind in _INERT_INTENTS
-                or (not has_request and conversational)
+                or (
+                    not has_request
+                    and conversational
+                    and not (
+                        title_in_message
+                        and dated_or_timed
+                        and action["args"].get("date")
+                        and action["args"].get("time")
+                    )
+                )
             ):
                 unrequested_activity = True
                 continue

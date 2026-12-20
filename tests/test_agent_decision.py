@@ -73,6 +73,28 @@ class DecisionTests(unittest.TestCase):
         self.assertIn("jangan bertanya jam", prompt.lower())
         self.assertIn("suggested", prompt.lower())
 
+    def test_known_activity_with_datetime_is_not_unrequested(self):
+        d = normalize_decision({
+            "actions": [{
+                "tool": "activity.create",
+                "args": {"title": "Jogging", "date": "2026-12-21", "time": "07:00"},
+                "source": "gemini_function_call",
+            }],
+        }, message="Besok aku ada kegiatan jogging sama belajar nih Ginchiee")
+        self.assertEqual(len(d["actions"]), 1)
+        self.assertEqual(d["kind"], "proposal")
+
+    def test_explicit_chit_chat_still_drops_activity(self):
+        d = normalize_decision({
+            "intent_kind": "chit_chat",
+            "actions": [{
+                "tool": "activity.create",
+                "args": {"title": "Jogging", "date": "2026-12-21", "time": "07:00"},
+            }],
+        }, message="Besok aku ada kegiatan jogging nih")
+        self.assertEqual(len(d["actions"]), 0)
+        self.assertEqual(d["kind"], "clarification")
+
     def test_activity_create_token_fields_survive_normalization(self):
         d = normalize_decision({"actions": [{
             "tool": "activity.create",
