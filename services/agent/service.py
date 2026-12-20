@@ -22,6 +22,10 @@ _NEW_AGENDA_RE = re.compile(
     r"\b(tambah|tambahin|tambahkan|bikin|buatin|buatkan|agenda baru|jadwal baru)\b",
     re.I,
 )
+_DRAFT_REUSE_RE = re.compile(
+    r"\b(jadwalnya|agendanya|itu|boleh|iya|iyaa|oke|sip|gas|lanjut|saja|"
+    r"teruskan|pakai itu)\b", re.I,
+)
 
 
 def _default_deps() -> dict[str, Any]:
@@ -163,6 +167,29 @@ class AgentService:
                 key: conversation_state.get(key)
                 for key in ("phase", "draft", "clarification", "started_at")
             }
+        # For a new schedule request, give the LLM the user's existing agenda
+        # for the requested day so suggested times do not collide with it.
+        if not report_day:
+            try:
+                today_for_request = date.fromisoformat(
+                    str(snapshot.get("context.today") or "")[:10])
+                from services.agent.date_parser import resolve_date_expression
+
+                requested = resolve_date_expression(
+                    message, today_for_request,
+                    datetime.combine(today_for_request, datetime.min.time()))
+                read_day_for_suggestion = deps.get("activities_for_day")
+                if (
+                    requested.status == "ok" and requested.value
+                    and read_day_for_suggestion
+                ):
+                    rows = read_day_for_suggestion(user_id, requested.value)
+                    if asyncio.iscoroutine(rows) or isinstance(rows, asyncio.Future):
+                        rows = await rows
+                    snapshot = dict(snapshot)
+                    snapshot["context.day_activities"] = list(rows or [])
+            except Exception:
+                logger.exception("Agent day-activity read failed")
         raw = await self.ai.agent_decide(message, snapshot)
         immediate: list = []
         details: list[str] = []
@@ -181,7 +208,9 @@ class AgentService:
             if isinstance(candidate, dict) and candidate.get("kind") == "agenda":
                 active_draft = candidate
         draft_handled = False
-        if active_draft and not _NEW_AGENDA_RE.search(message):
+        if active_draft and (
+            _DRAFT_REUSE_RE.search(message) or not _NEW_AGENDA_RE.search(message)
+        ):
             from services.agent.agenda_draft import apply_edit, render_draft, to_actions
 
             edited, question, _ = apply_edit(active_draft, message, snapshot)

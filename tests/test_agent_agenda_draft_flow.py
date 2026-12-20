@@ -51,6 +51,79 @@ class DraftFlowTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(result["actions"]), 1)
         self.assertEqual(result["actions"][0]["tool"], "activity.create")
 
+    async def test_edit_with_rubah_and_filler_words(self):
+        draft = _draft()
+        draft["items"][0]["title"] = "Jogging"
+        draft["items"].append({
+            "ref": "A2", "title": "Belajar", "date": "2026-12-21",
+            "time": "09:00",
+            "field_sources": {"title": "user", "date": "user", "time": "suggested"},
+        })
+        ai = SimpleNamespace(
+            agent_decide=AsyncMock(return_value={"response": "oke", "actions": []}),
+            generate_agenda_framing=AsyncMock(return_value=None),
+        )
+        result = await AgentService(ai).turn(
+            1, "Aku mau rubah jogging jadi jam 4 sore", snapshot=SNAPSHOT,
+            conversation_state={"draft": draft},
+        )
+        self.assertEqual(result["kind"], "proposal")
+        self.assertEqual(result["draft"]["items"][0]["time"], "16:00")
+        self.assertEqual(result["draft"]["items"][0]["title"], "Jogging")
+        self.assertEqual(result["draft"]["items"][1]["time"], "09:00")
+
+    async def test_affirmation_reuses_existing_draft(self):
+        ai = SimpleNamespace(
+            agent_decide=AsyncMock(return_value={"response": "oke", "actions": []}),
+            generate_agenda_framing=AsyncMock(return_value=None),
+        )
+        result = await AgentService(ai).turn(
+            1, "Boleh tuh", snapshot=SNAPSHOT,
+            conversation_state={"draft": _draft()},
+        )
+        self.assertEqual(result["kind"], "proposal")
+        self.assertEqual(len(result["actions"]), 1)
+
+    async def test_reference_to_suggested_schedule_reuses_draft(self):
+        ai = SimpleNamespace(
+            agent_decide=AsyncMock(return_value={"response": "oke", "actions": []}),
+            generate_agenda_framing=AsyncMock(return_value=None),
+        )
+        result = await AgentService(ai).turn(
+            1, "Buatkan jadwalnya", snapshot=SNAPSHOT,
+            conversation_state={"draft": _draft()},
+        )
+        self.assertEqual(result["kind"], "proposal")
+        self.assertEqual(
+            result["draft"]["items"][0]["ref"], "A1")
+
+    async def test_suggestion_reads_existing_day_agenda(self):
+        rows = [{"id": 1, "title": "Rapat",
+                 "activity_dt": "2026-12-21T07:00:00"}]
+        read_day = AsyncMock(return_value=rows)
+        ai = SimpleNamespace(
+            agent_decide=AsyncMock(return_value={
+                "response": "oke",
+                "actions": [{
+                    "tool": "activity.create",
+                    "args": {
+                        "title": "Jogging", "date": "2026-12-21", "time": "09:00",
+                        "field_sources": {
+                            "title": "user", "date": "user", "time": "suggested",
+                        },
+                    },
+                }],
+            }),
+            generate_agenda_framing=AsyncMock(return_value=None),
+        )
+        await AgentService(ai).turn(
+            1, "buatkan jogging besok", snapshot=SNAPSHOT,
+            deps={"activities_for_day": read_day},
+        )
+        prompt_snapshot = ai.agent_decide.await_args.args[1]
+        self.assertEqual(
+            prompt_snapshot["context.day_activities"][0]["title"], "Rapat")
+
     async def test_llm_clarification_is_kept_when_draft_is_ambiguous(self):
         draft = _draft()
         draft["items"].append({

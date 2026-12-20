@@ -21,7 +21,11 @@ _ORDINAL = {
     "1": 1, "2": 2, "3": 3, "4": 4, "5": 5,
 }
 _EDIT_WORDS_RE = re.compile(
-    r"\b(ganti|ubah|jadi|namanya|judulnya|disebut|tambah|tolong|please)\b", re.I)
+    r"\b(ganti|gantiin|rubah|rubahnya|merubah|merubahnya|ubah|diubah|"
+    r"diubahnya|jadi|namanya|judulnya|disebut|tambah|tambahin|tolong|please)\b", re.I)
+_FILLER_RE = re.compile(
+    r"\b(aku|saya|gue|mau|pengen|pingin|tuh|ya|nih|dong|kok|bisa|bantuin|"
+    r"ginchiee|nya)\b", re.I)
 _TIME_HINT_RE = re.compile(
     r"\b(jam|pukul)\b|\b\d{1,2}[.:]\d{2}\b"
     r"|\b\d{1,2}\s*(pagi|siang|sore|malam)\b", re.I)
@@ -87,6 +91,7 @@ def _message_core(message: str) -> str:
     text = _ORDINAL_RE.sub(" ", text)
     text = re.sub(r"\bagenda\b", " ", text, flags=re.I)
     text = _EDIT_WORDS_RE.sub(" ", text)
+    text = _FILLER_RE.sub(" ", text)
     text = _TIME_HINT_RE.sub(" ", text)
     text = _DATE_HINT_RE.sub(" ", text)
     text = re.sub(r"\d{1,2}[.:]\d{2}", " ", text)
@@ -154,17 +159,24 @@ def resolve_ref(draft: dict, phrase: str) -> int | None | list[int]:
         index = _ORDINAL.get(token, 0) - 1
         return index if 0 <= index < len(items) else None
 
+    needle = _norm(text)
+    direct = [
+        index for index, item in enumerate(items)
+        if _norm(item.get("title")) and _norm(item.get("title")) in needle
+    ]
     core = _norm(_message_core(text))
+    hits = list(direct)
     if core:
-        hits = [
+        hits += [
             index for index, item in enumerate(items)
             if _norm(item.get("title")).startswith(core)
             or core in _norm(item.get("title"))
         ]
-        if len(hits) == 1:
-            return hits[0]
-        if len(hits) > 1:
-            return hits
+    hits = list(dict.fromkeys(hits))
+    if len(hits) == 1:
+        return hits[0]
+    if len(hits) > 1:
+        return hits
     return 0 if len(items) == 1 else None
 
 
@@ -234,7 +246,7 @@ def apply_edit(draft: dict, message: str, snapshot: dict) -> tuple[dict, dict | 
         question = date_question
 
     core = _message_core(message)
-    if core and not question:
+    if core and not question and _norm(core) != _norm(item.get("title")):
         changes["title"] = core
 
     if not changes:
