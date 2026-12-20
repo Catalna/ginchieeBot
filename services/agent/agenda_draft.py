@@ -79,8 +79,16 @@ def _field_is_user(field: str, value: object, message: str, snapshot: dict) -> b
                 message, today, datetime.combine(today, dt_time(12, 0)))
             if parsed.status == "ok" and parsed.value == str(value)[:10]:
                 return True
-    if field == "time" and _parse_time(message) == str(value)[:5]:
-        return True
+    if field == "time":
+        if _parse_time(message) == str(value)[:5]:
+            return True
+        match = re.search(
+            r"\b(?:jam|pukul)\s*(\d{1,2})(?:[.:](\d{2}))?\b",
+            str(message or ""), re.I,
+        )
+        if match:
+            spoken = f"{int(match.group(1)):02d}:{match.group(2) or '00'}"
+            return spoken == str(value)[:5]
     return False
 
 

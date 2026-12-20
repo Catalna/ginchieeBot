@@ -26,6 +26,14 @@ _DRAFT_REUSE_RE = re.compile(
     r"\b(jadwalnya|agendanya|itu|boleh|iya|iyaa|oke|sip|gas|lanjut|saja|"
     r"teruskan|pakai itu)\b", re.I,
 )
+_NO_EXTRA_RE = re.compile(
+    r"\b(tidak ada|nggak ada|ga ada|gak ada|nggak|nope|none|no)\b", re.I,
+)
+_EXTRA_TIME_RE = re.compile(
+    r"\b\d{1,2}(?:[.:]\d{2})?\s*(?:pagi|siang|sore|malam)\b"
+    r"|\b(?:jam|pukul)\s*\d{1,2}(?:[.:]\d{2})?"
+    r"(?!\s*(?:pagi|siang|sore|malam))\b", re.I,
+)
 
 
 def _default_deps() -> dict[str, Any]:
@@ -65,6 +73,51 @@ def _default_deps() -> dict[str, Any]:
         "today": user_today,
         "now": now_local,
     }
+
+
+def _availability_question(snapshot: dict, day: str) -> str:
+    """Ask about commitments that are not yet in the database."""
+    try:
+        from services.agent.date_parser import format_id_date
+
+        label = format_id_date(date.fromisoformat(day[:10]))
+    except (TypeError, ValueError):
+        label = str(day)
+    rows = snapshot.get("context.day_activities") or []
+    listed = []
+    for row in rows[:5]:
+        raw = row.get("activity_dt")
+        try:
+            stamp = (
+                raw if isinstance(raw, datetime)
+                else datetime.fromisoformat(str(raw).replace("Z", "+00:00"))
+            )
+            listed.append(
+                f"{row.get('title') or 'Kegiatan'} {stamp.hour:02d}:{stamp.minute:02d}")
+        except (TypeError, ValueError):
+            continue
+    if listed:
+        opening = f"Aku cek dulu, {label} kamu sudah ada {', '.join(listed)}."
+    else:
+        opening = f"Aku cek dulu, {label} belum ada agenda tersimpan."
+    return (
+        f"{opening} Ada kegiatan lain yang belum tercatat—kelas, meeting, "
+        "atau janji—dan jam berapa? Kalau tidak ada, balas 'tidak ada' ya."
+    )
+
+
+def _extra_times(message: str) -> list[str]:
+    from services.agent.time_parser import parse_indonesian_time
+
+    whole = parse_indonesian_time(message)
+    if whole.status == "ok" and whole.value:
+        return [whole.value]
+    found = []
+    for match in _EXTRA_TIME_RE.finditer(str(message or "")):
+        parsed = parse_indonesian_time(match.group(0))
+        if parsed.status == "ok" and parsed.value:
+            found.append(parsed.value)
+    return found
 
 
 class AgentService:
@@ -208,7 +261,86 @@ class AgentService:
             if isinstance(candidate, dict) and candidate.get("kind") == "agenda":
                 active_draft = candidate
         draft_handled = False
-        if active_draft and (
+        tz_name = str(
+            ((snapshot.get("context.who") or {}).get("user") or {}).get("timezone")
+            or "Asia/Jakarta"
+        )
+        if active_draft and active_draft.get("availability_pending"):
+            from services.agent.agenda_draft import render_draft, to_actions
+
+            if _NO_EXTRA_RE.search(message):
+                active_draft.pop("availability_pending", None)
+                decision.update(
+                    kind="proposal", actions=to_actions(active_draft),
+                    response=render_draft(active_draft, tz_name),
+                    clarification={}, needs_confirmation=True, draft=active_draft,
+                )
+            else:
+                times = _extra_times(message)
+                if not times:
+                    decision.update(
+                        kind="clarification",
+                        clarification={"question": (
+                            "Sebut juga jam kegiatan tambahannya ya~ "
+                            "Atau balas 'tidak ada' kalau sudah lengkap."
+                        )},
+                        actions=[], needs_confirmation=False, draft=active_draft,
+                    )
+                else:
+                    active_draft.setdefault("extra_commitments", []).append(
+                        str(message)[:160])
+                    for item in active_draft.get("items") or []:
+                        if (item.get("field_sources") or {}).get("time") != "suggested":
+                            continue
+                        try:
+                            hour, minute = (
+                                int(part) for part in str(item["time"]).split(":")[:2])
+                        except (KeyError, TypeError, ValueError):
+                            continue
+                        for extra in times:
+                            try:
+                                extra_hour, extra_minute = (
+                                    int(part) for part in extra.split(":")[:2])
+                            except (TypeError, ValueError):
+                                continue
+                            if abs((hour * 60 + minute)
+                                   - (extra_hour * 60 + extra_minute)) < 60:
+                                hour, minute = min(23, extra_hour + 1), 0
+                        item["time"] = f"{hour:02d}:{minute:02d}"
+                        note = str(item.get("assumption_note") or "")
+                        item["assumption_note"] = (
+                            note + "; digeser agar tidak tabrakan").strip("; ")
+                    active_draft.pop("availability_pending", None)
+                    decision.update(
+                        kind="proposal", actions=to_actions(active_draft),
+                        response=render_draft(active_draft, tz_name),
+                        clarification={}, needs_confirmation=True, draft=active_draft,
+                    )
+            draft_handled = True
+        elif not active_draft and decision["actions"]:
+            from services.agent.agenda_draft import build_draft
+
+            creates = [
+                action for action in decision["actions"]
+                if action["tool"] == "activity.create"
+            ]
+            built = build_draft(creates, message, snapshot)
+            if built and any(
+                (item.get("field_sources") or {}).get("time") == "suggested"
+                for item in built.get("items") or []
+            ):
+                built["availability_pending"] = True
+                day = (built.get("items") or [{}])[0].get("date") or ""
+                decision.update(
+                    kind="clarification",
+                    clarification={"question": _availability_question(snapshot, day)},
+                    actions=[], needs_confirmation=False, draft=built,
+                )
+                draft_handled = True
+            elif built:
+                decision["draft"] = built
+
+        if active_draft and not draft_handled and (
             _DRAFT_REUSE_RE.search(message) or not _NEW_AGENDA_RE.search(message)
         ):
             from services.agent.agenda_draft import apply_edit, render_draft, to_actions

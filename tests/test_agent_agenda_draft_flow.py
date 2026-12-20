@@ -124,6 +124,31 @@ class DraftFlowTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             prompt_snapshot["context.day_activities"][0]["title"], "Rapat")
 
+    async def test_extra_commitment_shifts_suggested_time(self):
+        ai = SimpleNamespace(
+            agent_decide=AsyncMock(return_value={
+                "response": "oke",
+                "actions": [{
+                    "tool": "activity.create",
+                    "args": {
+                        "title": "Jogging", "date": "2026-12-21", "time": "07:00",
+                        "field_sources": {
+                            "title": "user", "date": "user", "time": "suggested",
+                        },
+                    },
+                }],
+            }),
+            generate_agenda_framing=AsyncMock(return_value=None),
+        )
+        first = await AgentService(ai).turn(
+            1, "buatkan jogging besok", snapshot=SNAPSHOT)
+        second = await AgentService(ai).turn(
+            1, "ada kelas jam 7 pagi", snapshot=SNAPSHOT,
+            conversation_state={"draft": first["draft"]})
+        self.assertEqual(second["kind"], "proposal")
+        self.assertEqual(second["draft"]["items"][0]["time"], "08:00")
+        self.assertIn("tabrakan", second["draft"]["items"][0]["assumption_note"])
+
     async def test_llm_clarification_is_kept_when_draft_is_ambiguous(self):
         draft = _draft()
         draft["items"].append({
@@ -177,12 +202,17 @@ class DraftFlowTests(unittest.IsolatedAsyncioTestCase):
             }),
             generate_agenda_framing=AsyncMock(return_value=None),
         )
-        result = await AgentService(ai).turn(
+        first = await AgentService(ai).turn(
             1, "buatkan agenda jogging besok", snapshot=SNAPSHOT)
-        self.assertEqual(result["kind"], "proposal")
+        self.assertEqual(first["kind"], "clarification")
+        self.assertIn("belum tercatat", first["clarification"]["question"])
+        second = await AgentService(ai).turn(
+            1, "tidak ada", snapshot=SNAPSHOT,
+            conversation_state={"draft": first["draft"]})
+        self.assertEqual(second["kind"], "proposal")
         self.assertEqual(
-            result["draft"]["items"][0]["field_sources"]["time"], "suggested")
-        self.assertIn("saran", result["preview"])
+            second["draft"]["items"][0]["field_sources"]["time"], "suggested")
+        self.assertIn("saran", second["preview"])
 
 
 class DraftStateTests(unittest.TestCase):

@@ -144,6 +144,9 @@ class AgentWiringTests(unittest.IsolatedAsyncioTestCase):
              patch.object(mh, "save_conversation", new_callable=AsyncMock), \
              patch("services.agent.service._default_deps", return_value=_deps()):
             await mh.handle_message(update, context)
+            self.assertIn("belum tercatat", update.message.sent[-1][0])
+            update.message.text = "tidak ada"
+            await mh.handle_message(update, context)
         reply, kwargs = update.message.sent[-1]
         self.assertIn("lari", reply)
         markup = kwargs["reply_markup"].inline_keyboard[0]
