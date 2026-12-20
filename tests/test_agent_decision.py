@@ -99,6 +99,27 @@ class AgentDecideTests(unittest.IsolatedAsyncioTestCase):
         result = await svc.agent_decide("lari besok", {}, registry=None)
         self.assertEqual(result["actions"][0]["tool"], "activity.create")
 
+    async def test_plain_text_clarification_is_used_instead_of_template(self):
+        from services.ai_service import AIService
+
+        natural = "Mau jogging dan belajar kapan nih, Ayy? Sebut tanggal dan jamnya ya~"
+        svc = object.__new__(AIService)
+        part = type("Part", (), {
+            "function_call": type("Fn", (), {"name": "", "args": {}})(),
+            "text": None,
+        })()
+        content = type("Content", (), {"parts": [part]})()
+        candidate = type("Candidate", (), {"content": content})()
+        svc._agent_model = type("Model", (), {
+            "generate_content": lambda self, prompt: type("Resp", (), {
+                "text": natural, "candidates": [candidate],
+            })(),
+        })()
+        result = await svc.agent_decide(
+            "Ginchiee buatkan saya agenda jogging dan belajar", {}, registry=None)
+        self.assertEqual(result["clarification"]["question"], natural)
+        self.assertNotIn("Aku nangkep", result["clarification"]["question"])
+
     async def test_function_call_and_json_text_are_merged(self):
         from services.ai_service import AIService
 

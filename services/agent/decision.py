@@ -303,8 +303,8 @@ def normalize_decision(
     ):
         clarification = {
             "question": (
-                "Aku nangkep kamu ingin mengatur agenda. Detail kegiatan atau "
-                "waktunya yang perlu aku pastikan apa ya?"
+                "Aku siap bantu buat agenda. Sebut kegiatannya, tanggal, "
+                "dan jamnya ya~"
             ),
             "options": [],
         }

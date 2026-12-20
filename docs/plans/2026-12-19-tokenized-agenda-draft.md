@@ -389,3 +389,4 @@ Status: **completed** on 2026-12-20.
   - two-agenda request produces `A1`/`A2`, “A2 jam 13:00” changes only A2, and confirmation writes two rows.
 - Known limitation: the draft lives in Telegram in-memory state and disappears if the Space restarts before confirmation. No database write happens before confirmation.
 - Deviation from plan: `build_draft` treats a relative date (“besok”) and a spoken time (“jam 6 pagi”) as user-sourced, not suggested; this was added after the E2E check exposed the wrong label.
+- Post-deploy fix: real Gemini answers this request in plain text and emits an empty function-call part. `agent_decide` now ignores empty function calls and promotes a plain-text question to `clarification.question`, so the static “Aku nangkep…” line is no longer shown. Verified again against the live Gemini API with the reported message; 327 tests OK.

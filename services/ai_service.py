@@ -304,8 +304,13 @@ class AIService:
                     function = getattr(part, "function_call", None)
                     if function is None:
                         continue
+                    name = getattr(function, "name", "") or ""
+                    if not name:
+                        # Gemini sometimes emits an empty function-call part
+                        # when it actually answered in plain text.
+                        continue
                     function_calls.append({
-                        "name": getattr(function, "name", ""),
+                        "name": name,
                         "args": dict(getattr(function, "args", {}) or {}),
                     })
             text = getattr(response, "text", "") or ""
@@ -329,6 +334,21 @@ class AIService:
                 )
             if isinstance(parsed, dict):
                 return normalize_decision(parsed, message=message, snapshot=snapshot)
+
+            natural = text.strip()
+            if natural and not function_calls:
+                # The agent model is not in JSON mode. A plain-text answer is
+                # still the LLM's own wording, so a question about a schedule
+                # must be shown as-is instead of a canned clarification.
+                payload = {"response": natural}
+                if "?" in natural and re.search(
+                    r"\b(buatin|buatkan|buat|bikin|jadwalkan|agenda|jadwal|"
+                    r"ingetin|tambah)\b", str(message or ""), re.I,
+                ):
+                    payload["clarification"] = {"question": natural}
+                return normalize_decision(
+                    payload, message=message, snapshot=snapshot,
+                )
         except Exception as exc:
             logger.warning("Gemini agent decision failed: %s", exc)
         return normalize_decision({
