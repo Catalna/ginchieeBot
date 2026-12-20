@@ -65,6 +65,14 @@ class DecisionTests(unittest.TestCase):
             d["clarification"]["question"], "Mau aku isi jamnya berapa?")
         self.assertEqual(d["draft"]["kind"], "agenda")
 
+    def test_prompt_requires_suggested_time_instead_of_question(self):
+        from services.ai_service import _build_agent_prompt
+
+        prompt = _build_agent_prompt(
+            "buatkan agenda besok", {"context.today": "2026-12-20"})
+        self.assertIn("jangan bertanya jam", prompt.lower())
+        self.assertIn("suggested", prompt.lower())
+
     def test_activity_create_token_fields_survive_normalization(self):
         d = normalize_decision({"actions": [{
             "tool": "activity.create",
@@ -119,6 +127,41 @@ class AgentDecideTests(unittest.IsolatedAsyncioTestCase):
             "Ginchiee buatkan saya agenda jogging dan belajar", {}, registry=None)
         self.assertEqual(result["clarification"]["question"], natural)
         self.assertNotIn("Aku nangkep", result["clarification"]["question"])
+
+    async def test_proto_map_field_sources_are_normalized(self):
+        from services.ai_service import AIService
+
+        class MapLike:
+            def __init__(self, data):
+                self._data = data
+
+            def items(self):
+                return self._data.items()
+
+        svc = object.__new__(AIService)
+        part = type("Part", (), {
+            "function_call": type("Fn", (), {
+                "name": "activity.create",
+                "args": {
+                    "title": "Jogging", "date": "2026-12-21", "time": "06:00",
+                    "field_sources": MapLike({
+                        "title": "user", "date": "user", "time": "suggested",
+                    }),
+                },
+            })(),
+            "text": None,
+        })()
+        content = type("Content", (), {"parts": [part]})()
+        candidate = type("Candidate", (), {"content": content})()
+        svc._agent_model = type("Model", (), {
+            "generate_content": lambda self, prompt: type("Resp", (), {
+                "text": "", "candidates": [candidate],
+            })(),
+        })()
+        result = await svc.agent_decide("buatkan jogging besok", {}, registry=None)
+        self.assertEqual(result["actions"][0]["tool"], "activity.create")
+        self.assertEqual(
+            result["actions"][0]["args"]["field_sources"]["time"], "suggested")
 
     async def test_function_call_and_json_text_are_merged(self):
         from services.ai_service import AIService

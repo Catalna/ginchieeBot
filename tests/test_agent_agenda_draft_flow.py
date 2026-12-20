@@ -87,6 +87,31 @@ class DraftFlowTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["kind"], "proposal")
 
 
+    async def test_suggested_time_becomes_draft_not_question(self):
+        ai = SimpleNamespace(
+            agent_decide=AsyncMock(return_value={
+                "response": "oke",
+                "actions": [{
+                    "tool": "activity.create",
+                    "args": {
+                        "title": "Jogging", "date": "2026-12-21", "time": "06:00",
+                        "field_sources": {
+                            "title": "user", "date": "user", "time": "suggested",
+                        },
+                        "assumption_note": "waktu pagi yang lazim",
+                    },
+                }],
+            }),
+            generate_agenda_framing=AsyncMock(return_value=None),
+        )
+        result = await AgentService(ai).turn(
+            1, "buatkan agenda jogging besok", snapshot=SNAPSHOT)
+        self.assertEqual(result["kind"], "proposal")
+        self.assertEqual(
+            result["draft"]["items"][0]["field_sources"]["time"], "suggested")
+        self.assertIn("saran", result["preview"])
+
+
 class DraftStateTests(unittest.TestCase):
     def test_agenda_draft_expires_after_ten_minutes(self):
         state = {

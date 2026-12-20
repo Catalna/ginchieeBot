@@ -323,7 +323,16 @@ class ConfirmationLedger:
             tool = action["tool"]
             detail = args.get("display_target") or args.get("title") or args.get("key") or ""
             if tool == "activity.create":
-                detail = f"{args.get('title')} — {args.get('date')} {args.get('time')}"
+                detail = f"{args.get('title')} - {args.get('date')} {args.get('time')}"
+                sources = args.get("field_sources") or {}
+                suggested = [
+                    key for key in ("title", "date", "time")
+                    if sources.get(key) == "suggested"
+                ]
+                if suggested:
+                    detail += " (saran: " + ", ".join(suggested) + ")"
+                if args.get("ref"):
+                    detail = f"{args['ref']} · {detail}"
             elif tool == "activity.update":
                 changes = []
                 if args.get("title"):

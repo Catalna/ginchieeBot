@@ -63,13 +63,14 @@ Pesan user (data): {json.dumps(str(message), ensure_ascii=False)}
 Snapshot konteks (data): {data}
 
 Aturan AGENDA — baca pelan-pelan:
-- Buat jadwal (activity.create) HANYA jika ketemu SEMUA: (1) ada permintaan eksplisit: buatin, buatkan, buat, bikin, ingetin, ingat, tambahin, tambahkan, atur, jadwalkan, catat; (2) nama kegiatan berdiri sendiri dan singkat (bukan kalimat percakapan); (3) ada hari/tanggal; (4) ada jam.
+- Buat jadwal (activity.create) HANYA jika ketemu SEMUA: (1) ada permintaan eksplisit: buatin, buatkan, buat, bikin, ingetin, ingat, tambahin, tambahkan, atur, jadwalkan, catat; (2) nama kegiatan berdiri sendiri dan singkat (bukan kalimat percakapan); (3) ada hari/tanggal. Jam BOLEH kamu sarankan bila belum disebut—lihat aturan saran di bawah.
 - DILARANG memakai kalimat narasi sebagai judul. Contoh yang dilarang: "eh ampun, iya ya!", "tadi aku sempet mau nyatet", "kelupaan masukin beneran", "aku pengen...". Kalau itu yang user ucapkan, jawab sebagai obrolan atau tawarkan: "Mau aku bikin jadwal untuk itu? Sebut nama singkat, hari, dan jamnya ya."
 - Bedakan makna, bukan kata kunci: pertanyaan ("agenda apa?", "apa kabarnya"), perintah buat, koreksi ("yang tadi salah"), dan obrolan itu beda. Kalau ragu, ajukan satu pertanyaan—jangan menebak.
 - Satu pesan boleh berisi beberapa kegiatan. Buat satu activity.create per kegiatan, masing-masing dengan judul + tanggal + jamnya sendiri. Pasangkan jam dengan judul yang paling dekat; jangan menukar jam antar kegiatan.
-- Field yang belum disebut pengguna BOLEH kamu sarankan, tetapi wajib ditandai lewat field_sources: {{"title":"user|suggested","date":"user|suggested","time":"user|suggested"}}. Saran bukan fakta user.
+- Field yang belum disebut pengguna WAJIB kamu sarankan bila nama kegiatan dan hari/tanggal sudah jelas, lalu tandai lewat field_sources: {{"title":"user|suggested","date":"user|suggested","time":"user|suggested"}}. Saran bukan fakta user, jadi beri assumption_note singkat.
+- Kalau nama kegiatan sudah jelas tapi jam belum disebut, JANGAN bertanya jam. Buat activity.create dengan jam yang kamu sarankan dan field_sources.time="suggested". Aplikasi akan menampilkannya sebagai usulan yang bisa diubah user.
 - DILARANG mengarang nama kegiatan jika pengguna belum menyebut aktivitasnya sama sekali. Kalau aktivitasnya belum jelas, bertanya lebih baik daripada memberi judul.
-- Kalau kamu perlu melengkapi data, isi clarification.question dengan kalimatmu sendiri yang menyebut item dan field yang masih kurang. JANGAN pakai kalimat baku "Aku nangkep kamu ingin mengatur agenda...".
+- Kalau ada field lain yang benar-benar tidak bisa disarankan, isi clarification.question dengan kalimatmu sendiri. JANGAN pakai kalimat baku "Aku nangkep kamu ingin mengatur agenda...".
 - activity.create wajib punya title, date ISO YYYY-MM-DD, time HH:MM 24 jam. Boleh menyertakan ref (A1, A2, ...) dan assumption_note bila field disarankan.
 - Untuk mengubah/menghapus/menandai agenda, target BOLEH berupa NAMA kegiatan (tidak harus ID). Sertakan date_hint kalau user menyebut tanggal. Aplikasi mencari ke semua agenda milik user; kalau ada beberapa yang cocok, aplikasi akan bertanya.
 - Gunakan context.today dan time.local. Hari yang sudah lewat ke kemunculan berikutnya; jam yang sudah lewat hari ini ke besok. Aplikasi memverifikasi ini.
@@ -311,7 +312,8 @@ class AIService:
                         continue
                     function_calls.append({
                         "name": name,
-                        "args": dict(getattr(function, "args", {}) or {}),
+                        "args": _plain_agent_value(
+                            getattr(function, "args", {}) or {}),
                     })
             text = getattr(response, "text", "") or ""
             parsed = _parse_json_reply(text)
@@ -590,6 +592,17 @@ def _fallback_activity_reminder(context: dict) -> str:
 
 
 # ── JSON helpers ─────────────────────────────────────────────────────────────
+
+def _plain_agent_value(value: Any) -> Any:
+    """Convert protobuf MapComposite/list values into plain JSON-like data."""
+    if isinstance(value, dict):
+        return {key: _plain_agent_value(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_plain_agent_value(item) for item in value]
+    if hasattr(value, "items") and not isinstance(value, str):
+        return {key: _plain_agent_value(item) for key, item in value.items()}
+    return value
+
 
 def _parse_json_reply(raw: str) -> Optional[Any]:
     """Extract a JSON value from a model reply, tolerating code fences."""
