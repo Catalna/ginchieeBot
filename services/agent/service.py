@@ -34,6 +34,10 @@ _EXTRA_TIME_RE = re.compile(
     r"|\b(?:jam|pukul)\s*\d{1,2}(?:[.:]\d{2})?"
     r"(?!\s*(?:pagi|siang|sore|malam))\b", re.I,
 )
+_TIME_RANGE_RE = re.compile(
+    r"\b(?:jam|pukul)\s*(\d{1,2}[.:]\d{2})\s*"
+    r"(?:sampai|to)\s*(\d{1,2}[.:]\d{2})\b", re.I,
+)
 
 
 def _default_deps() -> dict[str, Any]:
@@ -109,6 +113,19 @@ def _availability_question(snapshot: dict, day: str) -> str:
 def _extra_times(message: str) -> list[str]:
     from services.agent.time_parser import parse_indonesian_time
 
+    def clock(token: str) -> str | None:
+        try:
+            hour, minute = (int(part) for part in re.split(r"[.:]", token)[:2])
+        except (TypeError, ValueError):
+            return None
+        if 0 <= hour <= 23 and 0 <= minute <= 59:
+            return f"{hour:02d}:{minute:02d}"
+        return None
+
+    ranged = _TIME_RANGE_RE.search(str(message or ""))
+    if ranged:
+        pair = [clock(ranged.group(1)), clock(ranged.group(2))]
+        return [value for value in pair if value]
     whole = parse_indonesian_time(message)
     if whole.status == "ok" and whole.value:
         return [whole.value]
@@ -287,6 +304,9 @@ class AgentService:
                         actions=[], needs_confirmation=False, draft=active_draft,
                     )
                 else:
+                    if _TIME_RANGE_RE.search(message) and len(times) >= 2:
+                        active_draft.setdefault("blocked_intervals", []).append(
+                            [times[0], times[-1]])
                     active_draft.setdefault("extra_commitments", []).append(
                         str(message)[:160])
                     for item in active_draft.get("items") or []:
@@ -297,6 +317,7 @@ class AgentService:
                                 int(part) for part in str(item["time"]).split(":")[:2])
                         except (KeyError, TypeError, ValueError):
                             continue
+                        shifted = False
                         for extra in times:
                             try:
                                 extra_hour, extra_minute = (
@@ -306,10 +327,25 @@ class AgentService:
                             if abs((hour * 60 + minute)
                                    - (extra_hour * 60 + extra_minute)) < 60:
                                 hour, minute = min(23, extra_hour + 1), 0
+                                shifted = True
+                        for start, end in active_draft.get("blocked_intervals") or []:
+                            try:
+                                start_hour, start_minute = (
+                                    int(part) for part in str(start).split(":")[:2])
+                                end_hour, end_minute = (
+                                    int(part) for part in str(end).split(":")[:2])
+                            except (TypeError, ValueError):
+                                continue
+                            if (start_hour * 60 + start_minute
+                                    <= hour * 60 + minute
+                                    <= end_hour * 60 + end_minute):
+                                hour, minute = min(23, end_hour + 1), 0
+                                shifted = True
                         item["time"] = f"{hour:02d}:{minute:02d}"
-                        note = str(item.get("assumption_note") or "")
-                        item["assumption_note"] = (
-                            note + "; digeser agar tidak tabrakan").strip("; ")
+                        if shifted:
+                            note = str(item.get("assumption_note") or "")
+                            item["assumption_note"] = (
+                                note + "; digeser agar tidak tabrakan").strip("; ")
                     active_draft.pop("availability_pending", None)
                     decision.update(
                         kind="proposal", actions=to_actions(active_draft),

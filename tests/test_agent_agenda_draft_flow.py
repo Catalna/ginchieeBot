@@ -149,6 +149,64 @@ class DraftFlowTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(second["draft"]["items"][0]["time"], "08:00")
         self.assertIn("tabrakan", second["draft"]["items"][0]["assumption_note"])
 
+    async def test_class_range_is_captured(self):
+        ai = SimpleNamespace(
+            agent_decide=AsyncMock(return_value={
+                "response": "oke",
+                "actions": [{
+                    "tool": "activity.create",
+                    "args": {
+                        "title": "Jogging", "date": "2026-12-21", "time": "07:00",
+                        "field_sources": {
+                            "title": "user", "date": "user", "time": "suggested",
+                        },
+                    },
+                }],
+            }),
+            generate_agenda_framing=AsyncMock(return_value=None),
+        )
+        first = await AgentService(ai).turn(
+            1, "buatkan jogging besok", snapshot=SNAPSHOT)
+        second = await AgentService(ai).turn(
+            1, "Aku ada kelas jam 14.30 sampai 15.00", snapshot=SNAPSHOT,
+            conversation_state={"draft": first["draft"]})
+        self.assertEqual(
+            second["draft"]["blocked_intervals"], [["14:30", "15:00"]])
+
+    async def test_marker_only_time_edit_keeps_title(self):
+        draft = _draft()
+        draft["items"][0]["title"] = "Jogging"
+        ai = SimpleNamespace(
+            agent_decide=AsyncMock(return_value={"response": "oke", "actions": []}),
+            generate_agenda_framing=AsyncMock(return_value=None),
+        )
+        result = await AgentService(ai).turn(
+            1, "Jadwal jogging sore deh", snapshot=SNAPSHOT,
+            conversation_state={"draft": draft})
+        self.assertEqual(result["kind"], "proposal")
+        self.assertEqual(result["draft"]["items"][0]["title"], "Jogging")
+        self.assertEqual(result["draft"]["items"][0]["time"], "16:00")
+
+    async def test_pending_time_edit_followup(self):
+        draft = _draft()
+        draft["items"][0]["title"] = "Jogging"
+        ai = SimpleNamespace(
+            agent_decide=AsyncMock(return_value={"response": "oke", "actions": []}),
+            generate_agenda_framing=AsyncMock(return_value=None),
+        )
+        first = await AgentService(ai).turn(
+            1, "Ubah jam jogging jadi setelah kelas", snapshot=SNAPSHOT,
+            conversation_state={"draft": draft})
+        self.assertEqual(first["kind"], "clarification")
+        self.assertEqual(first["draft"]["pending_edit"]["ref"], "A1")
+        second = await AgentService(ai).turn(
+            1, "jam 16.00", snapshot=SNAPSHOT,
+            conversation_state={"draft": first["draft"]})
+        self.assertEqual(second["kind"], "proposal")
+        self.assertEqual(second["draft"]["items"][0]["time"], "16:00")
+        self.assertEqual(second["draft"]["items"][0]["title"], "Jogging")
+        self.assertNotIn("pending_edit", second["draft"])
+
     async def test_llm_clarification_is_kept_when_draft_is_ambiguous(self):
         draft = _draft()
         draft["items"].append({

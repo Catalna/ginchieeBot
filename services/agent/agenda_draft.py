@@ -25,10 +25,11 @@ _EDIT_WORDS_RE = re.compile(
     r"diubahnya|jadi|namanya|judulnya|disebut|tambah|tambahin|tolong|please)\b", re.I)
 _FILLER_RE = re.compile(
     r"\b(aku|saya|gue|mau|pengen|pingin|tuh|ya|nih|dong|kok|bisa|bantuin|"
-    r"ginchiee|nya)\b", re.I)
+    r"ginchiee|jadwal|deh|nya)\b", re.I)
 _TIME_HINT_RE = re.compile(
     r"\b(jam|pukul)\b|\b\d{1,2}[.:]\d{2}\b"
-    r"|\b\d{1,2}\s*(pagi|siang|sore|malam)\b", re.I)
+    r"|\b\d{1,2}\s*(pagi|siang|sore|malam)\b"
+    r"|\b(pagi|siang|sore|malam)\b", re.I)
 _DATE_HINT_RE = re.compile(
     r"\b(besok|hari\s+ini|lusa|tanggal|senin|selasa|rabu|kamis|jumat|sabtu|minggu)\b"
     r"|\b\d{4}-\d{2}-\d{2}\b", re.I)
@@ -199,7 +200,12 @@ def _parse_time(message: str) -> str | None:
         minute = int(fallback.group(2) or 0)
         if 10 <= hour <= 23 and 0 <= minute <= 59:
             return f"{hour:02d}:{minute:02d}"
-    return None
+    # A time-of-day word alone ("sore", "malam") is still a user hint.
+    marker = next(
+        (word for word in ("pagi", "siang", "sore", "malam")
+         if re.search(rf"\b{word}\b", str(message or ""), re.I)), None)
+    return {"pagi": "08:00", "siang": "12:00",
+            "sore": "16:00", "malam": "19:00"}.get(marker)
 
 
 def _parse_date(message: str, snapshot: dict) -> tuple[str | None, str | None]:
@@ -225,6 +231,13 @@ def apply_edit(draft: dict, message: str, snapshot: dict) -> tuple[dict, dict | 
         return current, {"question": "Agenda mana yang mau aku ubah?"}, ""
 
     target = resolve_ref(current, message)
+    pending = current.get("pending_edit") or {}
+    if target is None and re.fullmatch(r"A[1-9][0-9]*", str(pending.get("ref") or ""), re.I):
+        target = next(
+            (index for index, row in enumerate(items)
+             if str(row.get("ref") or "").upper() == str(pending["ref"]).upper()),
+            None,
+        )
     if isinstance(target, list):
         options = ", ".join(
             f"{item.get('ref')} {item.get('title')}" for item in
@@ -245,6 +258,7 @@ def apply_edit(draft: dict, message: str, snapshot: dict) -> tuple[dict, dict | 
         changes["time"] = clock
     elif _TIME_HINT_RE.search(str(message or "")):
         question = "Jamnya mau berapa? Aku belum bisa memastikannya dari kalimat itu."
+        current["pending_edit"] = {"ref": item.get("ref"), "field": "time"}
 
     day, date_question = _parse_date(message, snapshot)
     if day:
@@ -267,6 +281,7 @@ def apply_edit(draft: dict, message: str, snapshot: dict) -> tuple[dict, dict | 
         item[key] = value
         item["field_sources"][key] = "user"
     current["updated_at"] = time.time()
+    current.pop("pending_edit", None)
     summary = ", ".join(f"{item['ref']} {key} {value}" for key, value in changes.items())
     return current, None, summary
 

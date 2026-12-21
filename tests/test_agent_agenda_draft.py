@@ -82,7 +82,8 @@ class DraftTests(unittest.TestCase):
         ], "besok jogging", SNAPSHOT)
         updated, question, _ = apply_edit(draft, "jam 9", SNAPSHOT)
         self.assertIsNotNone(question)
-        self.assertEqual(updated, draft)
+        self.assertEqual(updated["items"], draft["items"])
+        self.assertEqual(updated["pending_edit"]["field"], "time")
 
     def test_relative_date_and_spoken_time_count_as_user(self):
         draft = build_draft([
